@@ -1971,6 +1971,7 @@ def _enrich_sale(session, sale: Sale) -> dict:
     return {
         "id": sale.id,
         "created_at": sale.created_at,
+        "customer_id": getattr(sale, "customer_id", None),
         # Keep both names: templates may use values; APIs use items
         "items": items,
         "values": items,
@@ -2195,15 +2196,28 @@ async def create_sale_return(sale_id: int, request: Request,
 
 
 @app.get("/sales/{sale_id}", response_class=HTMLResponse)
-def sale_detail(sale_id: int, request: Request, user: User = Depends(require_permission("view_sales"))):
+def sale_detail(sale_id: int, request: Request, user: User = Depends(require_user)):
+    can_edit_sale = user.has_permission("quick_sale") or user.has_permission("full_sale")
+    if not (can_edit_sale or user.has_permission("view_sales")):
+        raise HTTPException(403, "دسترسی مشاهده این فاکتور را ندارید")
     with Session(engine) as s:
         sale = s.get(Sale, sale_id)
         if not sale:
             raise HTTPException(404, "فاکتور پیدا نشد")
         data = _enrich_sale(s, sale)
         sale_columns = _get_columns(s, scope="sale")
+        item_columns = _get_columns(s, scope="item")
         cols_by_id = {c.id: c.name for c in sale_columns}
-    return render(request, "sale_detail.html", data=data, cols_by_id=cols_by_id)
+        sale_values_map = {str(v.column_id): v.value for v in data["sale_values"]}
+        item_values = {}
+        for item in data["items"]:
+            values = s.exec(select(SaleItemValue).where(SaleItemValue.item_id == item.id)).all()
+            item_values[item.id] = {str(v.column_id): v.value for v in values}
+        has_returns = bool(s.exec(select(SaleReturn).where(SaleReturn.sale_id == sale_id)).first())
+    return render(request, "sale_detail.html", data=data, cols_by_id=cols_by_id,
+                  sale_columns=sale_columns, item_columns=item_columns,
+                  item_values=item_values, sale_values_map=sale_values_map,
+                  can_edit_sale=can_edit_sale, has_returns=has_returns)
 
 # Invoice / Receipt
 
@@ -2570,12 +2584,14 @@ async def create_invoice(request: Request, user: User = Depends(require_user)):
                 manual = int(raw.get("manual_unit_price", 0))
                 discount = int(raw.get("discount_per_unit", 0))
                 line_discount = int(raw.get("discount_total", 0) or 0)
+                db_price_override = raw.get("db_unit_price", None)
+                db_price_override = int(db_price_override) if db_price_override not in (None, "") else None
             except (ValueError, TypeError):
                 raise HTTPException(400, "اطلاعات یکی از اقلام نامعتبر است")
 
             if qty < 1:
                 raise HTTPException(400, "تعداد باید حداقل ۱ باشد")
-            if manual < 0 or discount < 0 or line_discount < 0:
+            if manual < 0 or discount < 0 or line_discount < 0 or (db_price_override is not None and db_price_override < 0):
                 raise HTTPException(400, "قیمت و تخفیف نمی‌توانند منفی باشند")
             if discount > manual:
                 raise HTTPException(400, "تخفیف هر واحد بیشتر از قیمت است")
@@ -2592,13 +2608,18 @@ async def create_invoice(request: Request, user: User = Depends(require_user)):
                 if not product or not product.is_active:
                     raise HTTPException(400, f"محصول #{pid} یافت نشد یا غیرفعال است")
                 products_by_id[pid] = product
-                db_price = product.price
+                # db_unit_price and product_name are invoice snapshots; editing them
+                # must never modify the master product record
+                db_price = db_price_override if "db_unit_price" in raw else product.price
                 purchase_price = product.purchase_price
-                pname = product.name
+                pname = str(raw.get("product_name") or product.name).strip()
+                if not pname:
+                    raise HTTPException(400, "نام کالا نمی‌تواند خالی باشد")
                 quantities_by_product[pid] = quantities_by_product.get(pid, 0) + qty
             else:
                 # Ad-hoc items are intentionally allowed and do not affect inventory
                 pname = str(raw.get("product_name", "")).strip()
+                db_price = db_price_override
                 if not pname:
                     raise HTTPException(400, "نام کالا نمی‌تواند خالی باشد")
 
@@ -2761,6 +2782,212 @@ async def create_invoice(request: Request, user: User = Depends(require_user)):
         "wallet_balance_after": wallet_balance_after if wallet_paid else None,
         "wallet_customer": wallet_customer_name,
     }
+
+
+
+# API: edit an existing invoice. Only invoice snapshots and related ledgers are updated.
+@app.post("/api/sales/{sale_id}/edit")
+async def edit_sale_invoice(sale_id: int, request: Request, user: User = Depends(require_user)):
+    verify_csrf_header(request)
+    if not (user.has_permission("quick_sale") or user.has_permission("full_sale")):
+        raise HTTPException(403, "برای ویرایش فاکتور، دسترسی ثبت فاکتور لازم است")
+
+    body = await request.json()
+    raw_items = body.get("items") or []
+    if not isinstance(raw_items, list) or not raw_items:
+        raise HTTPException(400, "فاکتور باید حداقل یک قلم داشته باشد")
+    try:
+        invoice_discount_amount = int(body.get("invoice_discount_amount", 0) or 0)
+    except (ValueError, TypeError):
+        raise HTTPException(400, "تخفیف کل فاکتور نامعتبر است")
+    if invoice_discount_amount < 0:
+        raise HTTPException(400, "تخفیف کل فاکتور نمی‌تواند منفی باشد")
+
+    stock_adjustments = []
+    with Session(engine) as s:
+        sale = s.get(Sale, sale_id)
+        if not sale:
+            raise HTTPException(404, "فاکتور پیدا نشد")
+        # Editing after a return would invalidate the historical return quantities/refunds.
+        if s.exec(select(SaleReturn).where(SaleReturn.sale_id == sale_id)).first():
+            raise HTTPException(400, "این فاکتور مرجوعی ثبت‌شده دارد و برای حفظ سوابق مرجوعی قابل ویرایش نیست")
+
+        existing_items = s.exec(select(SaleItem).where(SaleItem.sale_id == sale_id).order_by(SaleItem.id)).all()
+        existing_by_id = {int(it.id): it for it in existing_items}
+        sale_columns = {c.id: c for c in _get_columns(s, scope="sale")}
+        item_columns = {c.id: c for c in _get_columns(s, scope="item")}
+
+        sale_values_in = body.get("sale_values") or {}
+        for cid, col in sale_columns.items():
+            if col.required and not str(sale_values_in.get(str(cid), "")).strip():
+                raise HTTPException(400, f"فیلد «{col.name}» الزامی است")
+
+        prepared = []
+        seen_ids = set()
+        old_stock_by_product = {}
+        new_stock_by_product = {}
+        for old in existing_items:
+            if old.product_id and old.inventory_deducted:
+                old_stock_by_product[old.product_id] = old_stock_by_product.get(old.product_id, 0) + int(old.quantity or 0)
+
+        for raw in raw_items:
+            try:
+                item_id = int(raw.get("item_id"))
+                qty = int(raw.get("quantity", 1))
+                manual = int(raw.get("manual_unit_price", 0))
+                discount = int(raw.get("discount_per_unit", 0))
+                line_discount = int(raw.get("discount_total", 0) or 0)
+                db_raw = raw.get("db_unit_price")
+                db_price = int(db_raw) if db_raw not in (None, "") else None
+            except (ValueError, TypeError):
+                raise HTTPException(400, "اطلاعات یکی از اقلام نامعتبر است")
+            if item_id not in existing_by_id or item_id in seen_ids:
+                raise HTTPException(400, "یکی از اقلام متعلق به این فاکتور نیست یا تکراری است")
+            seen_ids.add(item_id)
+            old = existing_by_id[item_id]
+            name = str(raw.get("product_name", old.product_name)).strip()
+            if not name:
+                raise HTTPException(400, "نام کالا نمی‌تواند خالی باشد")
+            if qty < 1:
+                raise HTTPException(400, "تعداد باید حداقل ۱ باشد")
+            if manual < 0 or discount < 0 or line_discount < 0 or (db_price is not None and db_price < 0):
+                raise HTTPException(400, "قیمت و تخفیف نمی‌توانند منفی باشند")
+            if discount > manual:
+                raise HTTPException(400, "تخفیف هر واحد بیشتر از قیمت است")
+            final_unit = manual - discount
+            if line_discount > final_unit * qty:
+                raise HTTPException(400, "تخفیف کل ردیف بیشتر از مبلغ همان ردیف است")
+
+            custom_in = raw.get("custom_values") or {}
+            custom = {}
+            for cid_raw, value in custom_in.items():
+                try:
+                    cid = int(cid_raw)
+                except (ValueError, TypeError):
+                    continue
+                if cid in item_columns and str(value).strip():
+                    custom[cid] = str(value).strip()
+            for cid, col in item_columns.items():
+                if col.required and not custom.get(cid):
+                    raise HTTPException(400, f"فیلد «{col.name}» برای «{name}» الزامی است")
+
+            if old.product_id and old.inventory_deducted:
+                new_stock_by_product[old.product_id] = new_stock_by_product.get(old.product_id, 0) + qty
+            prepared.append({
+                "item": old, "product_name": name, "quantity": qty,
+                "db_unit_price": db_price, "manual_unit_price": manual,
+                "discount_per_unit": discount, "discount_total": line_discount,
+                "final_unit_price": final_unit, "custom_values": custom,
+            })
+
+        # Omitted rows are removed; their linked stock is returned below.
+        for old in existing_items:
+            if int(old.id) not in seen_ids:
+                values = s.exec(select(SaleItemValue).where(SaleItemValue.item_id == old.id)).all()
+                for value in values:
+                    s.delete(value)
+                s.delete(old)
+
+        line_amounts = [max(0, row["final_unit_price"] * row["quantity"] - row["discount_total"])
+                        for row in prepared]
+        subtotal_after_item_discounts = sum(line_amounts)
+        if invoice_discount_amount > subtotal_after_item_discounts:
+            raise HTTPException(400, "تخفیف کل فاکتور بیشتر از مبلغ سبد خرید است")
+        allocations = [0] * len(prepared)
+        if invoice_discount_amount and subtotal_after_item_discounts:
+            remainders = []
+            for index, line_amount in enumerate(line_amounts):
+                numerator = invoice_discount_amount * line_amount
+                allocations[index] = numerator // subtotal_after_item_discounts
+                remainders.append((numerator % subtotal_after_item_discounts, index))
+            leftover = invoice_discount_amount - sum(allocations)
+            for _, index in sorted(remainders, reverse=True)[:leftover]:
+                allocations[index] += 1
+
+        for index, row in enumerate(prepared):
+            item = row["item"]
+            item.product_name = row["product_name"]
+            item.quantity = row["quantity"]
+            item.db_unit_price = row["db_unit_price"]
+            item.manual_unit_price = row["manual_unit_price"]
+            item.discount_per_unit = row["discount_per_unit"]
+            item.discount_total = row["discount_total"]
+            item.final_unit_price = row["final_unit_price"]
+            item.invoice_discount_share = allocations[index]
+            item.final_line_total = max(0, line_amounts[index] - allocations[index])
+            old_values = s.exec(select(SaleItemValue).where(SaleItemValue.item_id == item.id)).all()
+            for old_value in old_values:
+                s.delete(old_value)
+            for cid, value in row["custom_values"].items():
+                s.add(SaleItemValue(item_id=item.id, column_id=cid, value=value))
+
+        # Reconcile stock using append-only inventory movements.
+        for pid in set(old_stock_by_product) | set(new_stock_by_product):
+            old_qty = old_stock_by_product.get(pid, 0)
+            new_qty = new_stock_by_product.get(pid, 0)
+            sold_delta = new_qty - old_qty
+            if sold_delta:
+                product = s.get(Product, pid)
+                if product:
+                    s.exec(
+                        sa_update(Product).where(Product.id == pid).values(
+                            stock_quantity=Product.stock_quantity - sold_delta,
+                            updated_at=utcnow(), updated_by_id=user.id,
+                        ).execution_options(synchronize_session=False)
+                    )
+                    s.refresh(product)
+                    movement_delta = -sold_delta
+                    s.add(InventoryMovement(
+                        product_id=pid, quantity_change=movement_delta,
+                        reason="sale_edited", reference_type="sale", reference_id=sale_id,
+                        note=f"اصلاح موجودی بابت ویرایش فاکتور {sale_id}", created_by_id=user.id,
+                    ))
+                    if product.stock_quantity < 0:
+                        stock_adjustments.append({"product_name": product.name, "new_stock": int(product.stock_quantity)})
+
+        sale.discount_amount = invoice_discount_amount
+        payable_total = max(0, subtotal_after_item_discounts - invoice_discount_amount)
+        old_wallet_paid = int(getattr(sale, "wallet_paid", 0) or 0)
+        new_wallet_paid = min(old_wallet_paid, payable_total)
+        if old_wallet_paid != new_wallet_paid:
+            if not sale.customer_id:
+                raise HTTPException(400, "این فاکتور پرداخت کیف پول دارد اما مشتری متصل ندارد؛ ابتدا سوابق آن باید بررسی شود")
+            # Preserve the existing wallet ledger: append only the difference.
+            s.add(WalletTransaction(
+                customer_id=sale.customer_id,
+                amount=old_wallet_paid - new_wallet_paid,
+                kind="sale_edit_adjustment", reference_type="sale", reference_id=sale_id,
+                note=f"تعدیل پرداخت کیف پول بابت ویرایش فاکتور {sale_id}",
+                created_by_id=user.id,
+            ))
+        sale.wallet_paid = new_wallet_paid
+        if sale.cash_paid is not None or new_wallet_paid > 0:
+            sale.cash_paid = payable_total - new_wallet_paid
+
+        old_sale_values = s.exec(select(SaleValue).where(SaleValue.sale_id == sale_id)).all()
+        for old_value in old_sale_values:
+            s.delete(old_value)
+        for cid_raw, value in sale_values_in.items():
+            try:
+                cid = int(cid_raw)
+            except (ValueError, TypeError):
+                continue
+            text_value = str(value).strip()
+            if cid in sale_columns and text_value:
+                s.add(SaleValue(sale_id=sale_id, column_id=cid, value=text_value))
+
+        s.commit()
+
+    write_audit(engine, request, "sale.edit_invoice", user=user,
+                target_type="sale", target_id=sale_id,
+                metadata_json=json.dumps({
+                    "items_count": len(prepared),
+                    "invoice_discount": invoice_discount_amount,
+                    "wallet_paid": new_wallet_paid,
+                    "stock_adjustments": stock_adjustments,
+                }, ensure_ascii=False))
+    return {"ok": True, "redirect": f"/sales/{sale_id}", "invoice_url": f"/invoice/{sale_id}",
+            "stock_warnings": stock_adjustments}
 
 
 # API: delete sale (by backup)

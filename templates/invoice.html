@@ -5,6 +5,9 @@
   <button onclick="window.print()" class="btn-primary">🖨️ پرینت</button>
   <button onclick="window.close()" class="btn">بستن</button>
   <a href="/quick" class="btn" target="_blank">➕ فروش جدید</a>
+  {% if current_user and (current_user.has_permission('quick_sale') or current_user.has_permission('full_sale')) %}
+    <a href="/sales/{{ sale.id }}" class="btn" target="_blank">✏️ مشاهده و ویرایش</a>
+  {% endif %}
 </div>
 
 <div class="invoice-page paper-{{ paper_size|default('A5') }}">
@@ -26,7 +29,9 @@
         <th>تعداد</th>
         <th>قیمت واحد</th>
         <th>تخفیف واحد</th>
-        <th>جمع</th>
+        <th>تخفیف ردیف</th>
+        <th>سهم تخفیف فاکتور</th>
+        <th>جمع نهایی</th>
       </tr>
     </thead>
     <tbody>
@@ -37,14 +42,16 @@
         <td>{{ it.quantity }}</td>
         <td>{{ "{:,}".format(it.manual_unit_price) }}</td>
         <td>{{ "{:,}".format(it.discount_per_unit) }}</td>
-        <td>{{ "{:,}".format(it.final_unit_price * it.quantity) }}</td>
+        <td>{{ "{:,}".format(it.discount_total or 0) }}</td>
+        <td>{{ "{:,}".format(it.invoice_discount_share or 0) }}</td>
+        <td>{{ "{:,}".format(it.final_line_total if it.final_line_total is not none else it.final_unit_price * it.quantity - (it.discount_total or 0) - (it.invoice_discount_share or 0)) }}</td>
       </tr>
       {% endfor %}
     </tbody>
     <tfoot>
       <tr>
         <td colspan="2">تعداد کل واحدها</td>
-        <td colspan="4">{{ total_qty }}</td>
+        <td colspan="6">{{ total_qty }}</td>
       </tr>
     </tfoot>
   </table>

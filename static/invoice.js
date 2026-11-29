@@ -10,12 +10,18 @@
   const CSRF = document.querySelector('meta[name="csrf-token"]')?.content || '';
 
   // number helpers
+  const normalizeDigits = (value) => String(value).replace(/[۰-۹٠-٩]/g, ch => {
+    const fa = '۰۱۲۳۴۵۶۷۸۹';
+    const ar = '٠١٢٣٤٥٦٧٨٩';
+    const index = fa.indexOf(ch);
+    return String(index >= 0 ? index : ar.indexOf(ch));
+  });
   const formatNumber = (n) => {
-    const s = String(n).replace(/[^\d-]/g, '');
+    const s = normalizeDigits(n).replace(/[^\d-]/g, '');
     return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   };
   const parseNumber = (s) => {
-    const n = parseInt(String(s).replace(/[^\d-]/g, ''), 10);
+    const n = parseInt(normalizeDigits(s).replace(/[^\d-]/g, ''), 10);
     return isNaN(n) ? 0 : n;
   };
   const formatToman = (n) => formatNumber(n) + ' تومان';
@@ -346,6 +352,7 @@
           manual_unit_price: manualPrice,
           discount_per_unit: discountPerUnit,
           discount_total: discountTotal,
+          discount_mode: discountMode,
           final_unit_price: finalPrice,
           custom_values: custom,
         });
@@ -661,10 +668,8 @@
     let subtotal = 0;
     cart.forEach(it => {
       const qty = Number(it.quantity || 0);
-      const unitDiscount = Number(it.discount_per_unit || 0) * qty;
-      const lineDiscount = Number(it.discount_total || 0);
-      itemDiscount += unitDiscount + lineDiscount;
-      subtotal += Math.max(0, Number(it.final_unit_price || 0) * qty - lineDiscount);
+      itemDiscount += Number(it.discount_per_unit || 0) * qty + Number(it.discount_total || 0);
+      subtotal += Math.max(0, Number(it.final_unit_price || 0) * qty - Number(it.discount_total || 0));
     });
     const invoiceDiscount = parseNumber(invoiceDiscountField?.value || '0');
     const invalidInvoiceDiscount = invoiceDiscount > subtotal;
@@ -688,23 +693,24 @@
 
     cartTbody.innerHTML = cart.map((it, i) => {
       const qty = Number(it.quantity || 0);
-      const subtotal = Math.max(0, Number(it.final_unit_price || 0) * qty - Number(it.discount_total || 0));
-      const discountText = Number(it.discount_total || 0) > 0
-        ? `کل ردیف: ${formatNumber(it.discount_total)}`
-        : `هر واحد: ${formatNumber(Number(it.discount_per_unit || 0))}`;
-      return `<tr>
-        <td>${escapeHtml(it.product_name)}</td>
-        <td>${qty}</td>
-        <td><small>${it.db_unit_price != null ? formatNumber(it.db_unit_price) : '—'}</small></td>
-        <td>${formatNumber(it.manual_unit_price)}</td>
-        <td>${discountText}</td>
-        <td><strong>${formatNumber(subtotal)}</strong></td>
-        <td>
-          <button type="button" class="btn btn-sm btn-outline-danger"
-                  aria-label="حذف ${escapeHtml(it.product_name)} از سبد" title="حذف این قلم"
-                  onclick="window.__removeFromCart(${i})">
-            <i class="bi bi-x" aria-hidden="true"></i>
-          </button>
+      const rowTotal = Math.max(0, Number(it.final_unit_price || 0) * qty - Number(it.discount_total || 0));
+      const mode = it.discount_mode || (Number(it.discount_total || 0) > 0 ? 'line' : 'unit');
+      return `<tr data-cart-index="${i}">
+        <td><input class="form-control form-control-sm" style="min-width:130px" data-cart-field="product_name" aria-label="نام کالا" value="${escapeHtml(it.product_name)}"></td>
+        <td><input class="form-control form-control-sm" style="width:78px" type="number" min="1" step="1" data-cart-field="quantity" aria-label="تعداد" value="${qty}"></td>
+        <td><input class="form-control form-control-sm" style="width:112px" inputmode="numeric" data-cart-field="db_unit_price" aria-label="قیمت دیتابیس" value="${it.db_unit_price != null ? formatNumber(it.db_unit_price) : ''}" placeholder="—"></td>
+        <td><input class="form-control form-control-sm" style="width:120px" inputmode="numeric" data-cart-field="manual_unit_price" aria-label="قیمت فروش" value="${formatNumber(it.manual_unit_price)}"></td>
+        <td><div class="d-flex gap-1" style="min-width:165px">
+          <select class="form-select form-select-sm" data-cart-field="discount_mode" aria-label="نوع تخفیف" style="max-width:82px">
+            <option value="unit" ${mode === 'unit' ? 'selected' : ''}>واحدی</option>
+            <option value="line" ${mode === 'line' ? 'selected' : ''}>ردیفی</option>
+          </select>
+          <input class="form-control form-control-sm" inputmode="numeric" data-cart-field="discount_value" aria-label="مبلغ تخفیف" value="${formatNumber(mode === 'line' ? Number(it.discount_total || 0) : Number(it.discount_per_unit || 0))}">
+        </div></td>
+        <td><strong data-cart-total>${formatNumber(rowTotal)}</strong></td>
+        <td class="text-nowrap">
+          ${customItemInputs.length ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-cart-details="${i}" title="ویرایش فیلدهای سفارشی" aria-label="ویرایش فیلدهای ${escapeHtml(it.product_name)}"><i class="bi bi-sliders"></i></button>` : ''}
+          <button type="button" class="btn btn-sm btn-outline-danger" aria-label="حذف ${escapeHtml(it.product_name)} از سبد" title="حذف این قلم" onclick="window.__removeFromCart(${i})"><i class="bi bi-x" aria-hidden="true"></i></button>
         </td>
       </tr>`;
     }).join('');
@@ -713,6 +719,107 @@
     if (totalFinalEl) totalFinalEl.textContent = formatToman(payable);
     updatePaymentUI(payable);
   }
+
+  // Cart table values are invoice-local snapshots; editing them never changes Product
+  cartTbody?.addEventListener('change', event => {
+    const input = event.target.closest('[data-cart-field]');
+    if (!input) return;
+    const row = input.closest('[data-cart-index]');
+    const index = Number(row?.dataset.cartIndex);
+    const item = cart[index];
+    if (!item) return;
+    const field = input.dataset.cartField;
+    if (field === 'product_name') {
+      const name = input.value.trim();
+      if (!name) { alert('نام کالا نمی‌تواند خالی باشد'); return renderCart(); }
+      item.product_name = name;
+    } else if (field === 'quantity') {
+      const qty = Number.parseInt(input.value, 10);
+      if (!Number.isInteger(qty) || qty < 1) { alert('تعداد باید حداقل ۱ باشد'); return renderCart(); }
+      item.quantity = qty;
+    } else if (field === 'db_unit_price') {
+      const value = input.value.trim() ? parseNumber(input.value) : null;
+      if (value != null && value < 0) { alert('قیمت دیتابیس نمی‌تواند منفی باشد'); return renderCart(); }
+      item.db_unit_price = value;
+    } else if (field === 'manual_unit_price') {
+      const value = parseNumber(input.value);
+      if (value < 0) { alert('قیمت فروش نمی‌تواند منفی باشد'); return renderCart(); }
+      item.manual_unit_price = value;
+    } else if (field === 'discount_mode') {
+      const valueInput = row.querySelector('[data-cart-field="discount_value"]');
+      const amount = parseNumber(valueInput?.value || '0');
+      item.discount_mode = input.value;
+      item.discount_per_unit = input.value === 'unit' ? amount : 0;
+      item.discount_total = input.value === 'line' ? amount : 0;
+    } else if (field === 'discount_value') {
+      const amount = parseNumber(input.value);
+      const mode = row.querySelector('[data-cart-field="discount_mode"]')?.value || 'unit';
+      if (amount < 0) { alert('تخفیف نمی‌تواند منفی باشد'); return renderCart(); }
+      item.discount_mode = mode;
+      item.discount_per_unit = mode === 'unit' ? amount : 0;
+      item.discount_total = mode === 'line' ? amount : 0;
+    }
+    if (Number(item.discount_per_unit || 0) > Number(item.manual_unit_price || 0) ||
+        Number(item.discount_total || 0) > (Number(item.manual_unit_price || 0) - Number(item.discount_per_unit || 0)) * Number(item.quantity || 0)) {
+      alert('مبلغ تخفیف از مبلغ ردیف بیشتر است');
+      return renderCart();
+    }
+    item.final_unit_price = Number(item.manual_unit_price || 0) - Number(item.discount_per_unit || 0);
+    saveCart();
+    renderCart();
+  });
+
+  // Edit arbitrary/custom item columns for a cart row
+  const customItemInputs = [...form.querySelectorAll('[data-item-col]')];
+  const cartDetailsModalEl = document.getElementById('cart-item-details-modal');
+  const cartDetailsFields = document.getElementById('cart-item-details-fields');
+  const cartDetailsSave = document.getElementById('cart-item-details-save');
+  let editingCartIndex = null;
+  window.__editCartItemDetails = function(index) {
+    if (!cartDetailsModalEl || !cartDetailsFields || !customItemInputs.length) return;
+    editingCartIndex = index;
+    const item = cart[index];
+    if (!item) return;
+    cartDetailsFields.innerHTML = '';
+    customItemInputs.forEach(source => {
+      const fieldId = source.dataset.itemCol;
+      const wrapper = document.createElement('div');
+      wrapper.className = 'mb-3';
+      const label = document.createElement('label');
+      label.className = 'form-label';
+      label.textContent = source.closest('.col-md-4')?.querySelector('label')?.textContent?.trim() || source.id;
+      const sourceTag = source.tagName.toLowerCase();
+      const control = sourceTag === 'select' ? document.createElement('select')
+        : (sourceTag === 'textarea' ? document.createElement('textarea') : document.createElement('input'));
+      control.className = sourceTag === 'select' ? 'form-select' : 'form-control';
+      if (control.tagName === 'SELECT') control.innerHTML = source.innerHTML;
+      else if (control.tagName === 'TEXTAREA') control.rows = 2;
+      else { control.type = 'text'; control.inputMode = source.inputMode || 'text'; }
+      control.required = source.dataset.required === '1';
+      control.dataset.editItemCol = fieldId;
+      control.value = item.custom_values?.[fieldId] || '';
+      wrapper.append(label, control);
+      cartDetailsFields.append(wrapper);
+    });
+    bootstrap.Modal.getOrCreateInstance(cartDetailsModalEl).show();
+  };
+  cartTbody?.addEventListener('click', event => {
+    const button = event.target.closest('[data-cart-details]');
+    if (button) window.__editCartItemDetails(Number(button.dataset.cartDetails));
+  });
+  cartDetailsSave?.addEventListener('click', () => {
+    const item = cart[editingCartIndex];
+    if (!item) return;
+    const invalidField = cartDetailsFields.querySelector(':invalid');
+    if (invalidField) { invalidField.focus(); return; }
+    const values = {};
+    cartDetailsFields.querySelectorAll('[data-edit-item-col]').forEach(el => {
+      if (el.value.trim()) values[el.dataset.editItemCol] = el.value.trim();
+    });
+    item.custom_values = values;
+    saveCart();
+    bootstrap.Modal.getOrCreateInstance(cartDetailsModalEl).hide();
+  });
   if (invoiceDiscountField) {
     invoiceDiscountField.addEventListener('input', () => {
       invoiceDiscountField.value = formatNumber(parseNumber(invoiceDiscountField.value));
@@ -732,9 +839,55 @@
     });
   }
 
-  // submit
+  function commitCartInputs() {
+    for (const row of cartTbody?.querySelectorAll('[data-cart-index]') || []) {
+      const item = cart[Number(row.dataset.cartIndex)];
+      if (!item) continue;
+      const value = field => row.querySelector(`[data-cart-field="${field}"]`)?.value ?? '';
+      const name = value('product_name').trim();
+      const qty = Number.parseInt(value('quantity'), 10);
+      const dbRaw = value('db_unit_price').trim();
+      const dbPrice = dbRaw ? parseNumber(dbRaw) : null;
+      const manual = parseNumber(value('manual_unit_price'));
+      const mode = value('discount_mode') || 'unit';
+      const amount = parseNumber(value('discount_value'));
+      if (!name || !Number.isInteger(qty) || qty < 1 || manual < 0 || amount < 0 || (dbPrice != null && dbPrice < 0)) {
+        alert('نام کالا، تعداد، قیمت یا تخفیف یکی از ردیف‌ها نامعتبر است.');
+        return false;
+      }
+      item.product_name = name;
+      item.quantity = qty;
+      item.db_unit_price = dbPrice;
+      item.manual_unit_price = manual;
+      item.discount_mode = mode;
+      item.discount_per_unit = mode === 'unit' ? amount : 0;
+      item.discount_total = mode === 'line' ? amount : 0;
+      if (item.discount_per_unit > manual || item.discount_total > (manual - item.discount_per_unit) * qty) {
+        alert(`تخفیف ردیف «${name}» بیشتر از مبلغ آن است.`);
+        return false;
+      }
+      item.final_unit_price = manual - item.discount_per_unit;
+    }
+    saveCart();
+    renderCart();
+    return true;
+  }
+
+  // Submit choice: Enter always means "save only"; invoice output is explicit
   let submitting = false;
-  form.addEventListener('submit', async (e) => {
+  let pendingPayload = null;
+  const savedInvoiceNotice = document.createElement('div');
+  savedInvoiceNotice.className = 'alert alert-success mt-3 d-none';
+  savedInvoiceNotice.setAttribute('role', 'status');
+  form.insertAdjacentElement('afterend', savedInvoiceNotice);
+  const submitChoiceEl = document.getElementById('invoice-submit-choice');
+  const submitChoiceSummary = document.getElementById('invoice-submit-choice-summary');
+  const saveOnlyBtn = document.getElementById('invoice-save-only');
+  const saveAndPrintBtn = document.getElementById('invoice-save-and-print');
+  const submitChoiceModal = submitChoiceEl && window.bootstrap
+    ? bootstrap.Modal.getOrCreateInstance(submitChoiceEl) : null;
+
+  form.addEventListener('submit', (e) => {
     e.preventDefault();
     if (submitting) return;
 
@@ -742,29 +895,22 @@
       customDatetime = new Date(dtInput.value).toISOString();
       datetimeEdited = true;
     }
-
     if (!cart.length) return alert('سبد خالی است');
+    if (!commitCartInputs()) return;
     const currentSubtotal = cart.reduce((sum, it) => sum + Math.max(0, Number(it.final_unit_price || 0) * Number(it.quantity || 0) - Number(it.discount_total || 0)), 0);
     if (parseNumber(invoiceDiscountField?.value || '0') > currentSubtotal) {
       return alert('تخفیف کل فاکتور نمی‌تواند از مبلغ سبد بیشتر باشد.');
     }
-
     const invoiceDiscountAmount = parseNumber(invoiceDiscountField?.value || '0');
     const payableAmount = Math.max(0, currentSubtotal - invoiceDiscountAmount);
     if (!updatePaymentUI(payableAmount)) return alert(paymentErrorEl?.textContent || 'اطلاعات پرداخت نامعتبر است.');
-    const paymentSummary = `نقدی: ${formatNumber(paymentValues.cash)} تومان، کیف پول: ${formatNumber(paymentValues.wallet)} تومان`;
-    const debtSummary = paymentValues.wallet > 0 && paymentValues.balanceAfter < 0
-      ? `\nهشدار: موجودی کیف پول منفی و بدهی ${formatNumber(Math.abs(paymentValues.balanceAfter))} تومان خواهد شد؛ ادمین باید آن را بررسی کند.` : '';
-    const confirmMessage = `فاکتور ${cart.length} قلمی با مبلغ ${formatNumber(payableAmount)} تومان ثبت شود؟\n${paymentSummary}${debtSummary}`;
-    if (!window.confirm(confirmMessage)) return;
 
     const saleValues = {};
     form.querySelectorAll('[data-sale-col]').forEach(el => {
       const v = el.value.trim();
       if (v) saleValues[el.dataset.saleCol] = v;
     });
-
-    const payload = {
+    pendingPayload = {
       source: KIND,
       customer_id: customerSelect?.value || null,
       payment_method: paymentMethodSelect?.value || 'cash',
@@ -775,28 +921,48 @@
         product_id: it.product_id,
         product_name: it.product_name,
         quantity: it.quantity,
+        db_unit_price: it.db_unit_price,
         manual_unit_price: it.manual_unit_price,
         discount_per_unit: it.discount_per_unit,
         discount_total: Number(it.discount_total || 0),
         custom_values: it.custom_values || {},
       })),
-      invoice_discount_amount: parseNumber(invoiceDiscountField?.value || '0'),
+      invoice_discount_amount: invoiceDiscountAmount,
       datetime_edited: datetimeEdited,
     };
-    if (datetimeEdited && customDatetime) payload.created_at = customDatetime;
+    if (datetimeEdited && customDatetime) pendingPayload.created_at = customDatetime;
 
+    const paymentSummary = `نقدی: ${formatNumber(paymentValues.cash)} تومان، کیف پول: ${formatNumber(paymentValues.wallet)} تومان`;
+    const debtSummary = paymentValues.wallet > 0 && paymentValues.balanceAfter < 0
+      ? ` · هشدار: موجودی کیف پول پس از خرید منفی می‌شود.` : '';
+    if (submitChoiceSummary) {
+      submitChoiceSummary.textContent = `فاکتور ${cart.length} قلمی · مبلغ ${formatNumber(payableAmount)} تومان · ${paymentSummary}${debtSummary}`;
+    }
+    if (!submitChoiceModal) {
+      // Accessible fallback if the Bootstrap modal script is unavailable
+      const saveOnly = window.confirm('فقط ثبت شود؟ با تأیید (Enter) فقط ثبت انجام می‌شود؛ برای صدور فاکتور، لغو را بزنید.');
+      sendInvoice(!saveOnly);
+      return;
+    }
+    submitChoiceModal.show();
+    // Focus the default action; Enter is also explicitly routed to this action below
+    window.setTimeout(() => saveOnlyBtn?.focus(), 80);
+  });
+
+  async function sendInvoice(issueInvoice) {
+    if (!pendingPayload || submitting) return;
+    const payload = pendingPayload;
+    const invoiceWindow = issueInvoice ? window.open('about:blank', '_blank') : null;
     const origHTML = submitBtn.innerHTML;
     submitting = true;
     submitBtn.disabled = true;
     submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> در حال ثبت...';
-
+    saveOnlyBtn && (saveOnlyBtn.disabled = true);
+    saveAndPrintBtn && (saveAndPrintBtn.disabled = true);
     try {
       const res = await fetch('/api/sale/invoice', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-CSRF-Token': CSRF,
-        },
+        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': CSRF},
         body: JSON.stringify(payload),
       });
       if (!res.ok) {
@@ -812,11 +978,22 @@
       cart = [];
       saveCart();
       if (invoiceDiscountField) invoiceDiscountField.value = '0';
+      pendingPayload = null;
       renderCart();
-      submitBtn.innerHTML = origHTML;
-      submitting = false;
-      submitBtn.disabled = false;
-      window.open(data.invoice_url, '_blank');
+      savedInvoiceNotice.replaceChildren();
+      savedInvoiceNotice.append(document.createTextNode(`فاکتور شماره ${data.sale_id} با موفقیت ثبت شد. `));
+      const editLink = document.createElement('a');
+      editLink.href = `/sales/${data.sale_id}`;
+      editLink.target = '_blank';
+      editLink.rel = 'noopener';
+      editLink.textContent = 'مشاهده و ویرایش فاکتور';
+      savedInvoiceNotice.append(editLink);
+      savedInvoiceNotice.classList.remove('d-none');
+      if (issueInvoice) {
+        if (invoiceWindow) invoiceWindow.location.href = data.invoice_url;
+        else window.location.href = data.invoice_url;
+      }
+      if (submitChoiceModal) submitChoiceModal.hide();
       if (data.wallet_warning) {
         alert(`فاکتور ثبت شد. موجودی کیف پول «${data.wallet_customer || 'مشتری'}» منفی شد و به ${formatNumber(Math.abs(Number(data.wallet_balance_after || 0)))} تومان بدهی رسید. ادمین باید صحت این بدهی را بررسی کند.`);
       }
@@ -827,10 +1004,23 @@
         alert('فاکتور ثبت شد، اما موجودی برخی کالاها منفی شد:\n' + details);
       }
     } catch (err) {
+      if (invoiceWindow) invoiceWindow.close();
       alert('خطا: ' + err.message);
-      submitBtn.disabled = false;
+    } finally {
+      renderCart();
       submitBtn.innerHTML = origHTML;
       submitting = false;
+      if (saveOnlyBtn) saveOnlyBtn.disabled = false;
+      if (saveAndPrintBtn) saveAndPrintBtn.disabled = false;
+    }
+  }
+  saveOnlyBtn?.addEventListener('click', () => sendInvoice(false));
+  saveAndPrintBtn?.addEventListener('click', () => sendInvoice(true));
+  submitChoiceEl?.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      saveOnlyBtn?.click();
     }
   });
 

@@ -1,30 +1,21 @@
 {% extends "base.html" %}
 {% block title %}فاکتور #{{ data.id }} - ShopCRM{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-4">
+<div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
   <div>
-    <h2 class="h3 mb-0">
-      <i class="bi bi-receipt"></i> فاکتور #{{ data.id }}
-    </h2>
+    <h2 class="h3 mb-0"><i class="bi bi-receipt"></i> فاکتور #{{ data.id }}</h2>
     <small class="text-body-secondary">
       <span data-timestamp="{{ data.created_at.isoformat() }}"></span>
-      {% if data.creator_username %}
-      · ثبت‌شده توسط <code>{{ data.creator_username }}</code>
-      {% endif %}
+      {% if data.creator_username %} · ثبت‌شده توسط <code>{{ data.creator_username }}</code>{% endif %}
     </small>
   </div>
-  <div class="d-flex gap-2">
-    <a href="/invoice/{{ data.id }}" target="_blank" class="btn btn-primary">
-      <i class="bi bi-printer"></i> پرینت فاکتور
-    </a>
-    <a href="/sales" class="btn btn-outline-secondary">
-      <i class="bi bi-arrow-right"></i> بازگشت
-    </a>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="/invoice/{{ data.id }}" target="_blank" class="btn btn-primary"><i class="bi bi-printer"></i> پرینت فاکتور</a>
+    <a href="/sales" class="btn btn-outline-secondary"><i class="bi bi-arrow-right"></i> بازگشت</a>
     {% if data.wallet_paid > 0 and not current_user.is_owner() %}
       <span class="small text-body-secondary">حذف فاکتور دارای پرداخت کیف پول فقط با تصمیم مالک انجام می‌شود.</span>
     {% else %}
-      <form method="POST" action="/api/sale/delete"
-            onsubmit="return confirm('این فاکتور و تمام اقلامش حذف و بایگانی شود؟')">
+      <form method="POST" action="/api/sale/delete" onsubmit="return confirm('این فاکتور و تمام اقلامش حذف و بایگانی شود؟')">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="sale_id" value="{{ data.id }}">
         {% if data.wallet_paid > 0 and current_user.is_owner() %}
@@ -44,68 +35,112 @@
   </div>
 </div>
 
-{% if data.sale_values %}
-<div class="card shadow-sm mb-3">
-  <div class="card-header bg-secondary text-white">
-    <i class="bi bi-info-circle"></i> اطلاعات فاکتور
-  </div>
-  <div class="card-body">
-    <div class="row g-3">
-      {% for v in data.sale_values %}
-      <div class="col-md-4">
-        <div class="border rounded p-2">
-          <small class="text-body-secondary">{{ cols_by_id.get(v.column_id, '—') }}</small>
-          <div class="fw-semibold">{{ v.value }}</div>
-        </div>
-      </div>
-      {% endfor %}
-    </div>
-  </div>
-</div>
+{% if can_edit_sale and has_returns %}
+<div class="alert alert-warning"><i class="bi bi-exclamation-triangle"></i> این فاکتور مرجوعی ثبت‌شده دارد؛ برای حفظ محاسبات و سوابق مرجوعی، ویرایش آن غیرفعال است.</div>
 {% endif %}
 
-<div class="card shadow-sm mb-3">
-  <div class="card-header bg-primary text-white">
-    <i class="bi bi-cart3"></i> اقلام
+{% if can_edit_sale and not has_returns %}
+<form id="sale-edit-form" data-sale-id="{{ data.id }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if sale_columns %}
+  <div class="card shadow-sm mb-3">
+    <div class="card-header bg-secondary text-white"><i class="bi bi-info-circle"></i> اطلاعات فاکتور</div>
+    <div class="card-body"><div class="row g-3">
+      {% for col in sale_columns %}
+      <div class="col-12 col-md-6">
+        <label class="form-label fw-semibold" for="sale-edit-col-{{ col.id }}">{{ col.name }}{% if col.required %}<span class="text-danger">*</span>{% endif %}</label>
+        {% set value = sale_values_map.get(col.id|string, '') %}
+        {% if col.type == 'textarea' %}
+          <textarea id="sale-edit-col-{{ col.id }}" class="form-control" rows="2" data-sale-col="{{ col.id }}" {% if col.required %}required{% endif %}>{{ value }}</textarea>
+        {% elif col.type == 'choice' %}
+          <select id="sale-edit-col-{{ col.id }}" class="form-select" data-sale-col="{{ col.id }}" {% if col.required %}required{% endif %}>
+            <option value="">— انتخاب کنید —</option>
+            {% for opt in (col.options or '').split(',') %}{% set o = opt.strip() %}{% if o %}<option value="{{ o }}" {% if value == o %}selected{% endif %}>{{ o }}</option>{% endif %}{% endfor %}
+          </select>
+        {% else %}
+          <input type="text" id="sale-edit-col-{{ col.id }}" class="form-control" data-sale-col="{{ col.id }}" value="{{ value }}" {% if col.required %}required{% endif %}>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div></div>
   </div>
-  <div class="card-body">
-    <div class="table-responsive">
-      <table class="table table-striped align-middle">
-        <thead class="table-dark">
-          <tr>
-            <th>کالا</th>
-            <th>تعداد</th>
-            <th>قیمت DB</th>
-            <th>قیمت فروش</th>
-            <th>تخفیف/واحد</th>
-            <th>جمع</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for item in data["values"] %}
-          <tr>
-            <td>{{ item.product_name }}</td>
-            <td>{{ item.quantity }}</td>
-            <td><small>{{ '{:,}'.format(item.db_unit_price) if item.db_unit_price is not none else '—' }}</small></td>
-            <td>{{ '{:,}'.format(item.manual_unit_price) }}</td>
-            <td>
-              {% if item.discount_per_unit > 0 %}
-                <span class="text-danger">{{ '{:,}'.format(item.discount_per_unit) }}</span>
-              {% else %}—{% endif %}
-            </td>
-            <td><strong>{{ '{:,}'.format(item.final_unit_price * item.quantity) }}</strong></td>
+  {% endif %}
+
+  <div class="card shadow-sm mb-3">
+    <div class="card-header bg-primary text-white d-flex justify-content-between align-items-center flex-wrap gap-2">
+      <span><i class="bi bi-cart3"></i> ویرایش اقلام فاکتور</span>
+      <small>تغییرات فقط روی همین فاکتور ذخیره می‌شوند.</small>
+    </div>
+    <div class="card-body">
+      <div class="table-responsive">
+        <table class="table table-striped table-sm align-middle" id="sale-edit-table">
+          <thead class="table-dark"><tr>
+            <th>کالا</th><th>تعداد</th><th>قیمت DB</th><th>قیمت فروش</th><th>تخفیف/واحد</th><th>تخفیف ردیف</th>
+            {% for col in item_columns %}<th>{{ col.name }}</th>{% endfor %}
+            <th>جمع ردیف</th><th>عملیات</th>
+          </tr></thead>
+          <tbody>
+          {% for item in data["items"] %}
+          <tr data-sale-item-row data-item-id="{{ item.id }}">
+            <td><input class="form-control form-control-sm" style="min-width:130px" data-item-field="product_name" value="{{ item.product_name }}" required></td>
+            <td><input class="form-control form-control-sm" style="width:78px" type="number" min="1" step="1" data-item-field="quantity" value="{{ item.quantity }}" required></td>
+            <td><input class="form-control form-control-sm" style="width:112px" inputmode="numeric" data-item-field="db_unit_price" value="{{ item.db_unit_price if item.db_unit_price is not none else '' }}"></td>
+            <td><input class="form-control form-control-sm" style="width:120px" inputmode="numeric" data-item-field="manual_unit_price" value="{{ item.manual_unit_price }}" required></td>
+            <td><input class="form-control form-control-sm" style="width:105px" inputmode="numeric" data-item-field="discount_per_unit" value="{{ item.discount_per_unit }}"></td>
+            <td><input class="form-control form-control-sm" style="width:105px" inputmode="numeric" data-item-field="discount_total" value="{{ item.discount_total or 0 }}"></td>
+            {% for col in item_columns %}
+              {% set val = item_values.get(item.id, {}).get(col.id|string, '') %}
+              <td>
+                {% if col.type == 'choice' %}
+                  <select class="form-select form-select-sm" data-item-custom="{{ col.id }}" {% if col.required %}required{% endif %}>
+                    <option value="">—</option>{% for opt in (col.options or '').split(',') %}{% set o = opt.strip() %}{% if o %}<option value="{{ o }}" {% if val == o %}selected{% endif %}>{{ o }}</option>{% endif %}{% endfor %}
+                  </select>
+                {% elif col.type == 'textarea' %}
+                  <textarea class="form-control form-control-sm" data-item-custom="{{ col.id }}" {% if col.required %}required{% endif %}>{{ val }}</textarea>
+                {% else %}
+                  <input class="form-control form-control-sm" style="min-width:100px" data-item-custom="{{ col.id }}" value="{{ val }}" {% if col.required %}required{% endif %}>
+                {% endif %}
+              </td>
+            {% endfor %}
+            <td class="text-nowrap"><strong data-line-total>—</strong></td>
+            <td><button type="button" class="btn btn-sm btn-outline-danger" data-remove-item title="حذف این ردیف"><i class="bi bi-trash"></i></button></td>
           </tr>
           {% endfor %}
-        </tbody>
-      </table>
+          </tbody>
+        </table>
+      </div>
+      <div class="form-text">قیمت DB، نام کالا و قیمت فروش به‌صورت snapshot فاکتور ذخیره می‌شوند و اطلاعات اصلی محصول را تغییر نمی‌دهند. مبلغ جمع هر ردیف و جمع کل خودکار محاسبه می‌شود.</div>
+    </div>
+    <div class="card-footer bg-body-secondary">
+      <div class="row g-3 align-items-end">
+        <div class="col-md-4">
+          <label class="form-label" for="sale-edit-invoice-discount">تخفیف کل فاکتور (تومان)</label>
+          <input id="sale-edit-invoice-discount" class="form-control" inputmode="numeric" value="{{ data.invoice_discount }}">
+          <small id="sale-edit-discount-error" class="text-danger d-none">تخفیف کل از مبلغ اقلام بیشتر است.</small>
+        </div>
+        <div class="col-md-4"><div class="small text-body-secondary">تخفیف مجموع</div><strong class="text-danger" id="sale-edit-total-discount">{{ '{:,}'.format(data.total_discount) }} تومان</strong></div>
+        <div class="col-md-4"><div class="small text-body-secondary">مبلغ قابل پرداخت</div><strong class="text-success fs-5" id="sale-edit-total-final">{{ '{:,}'.format(data.total_final) }} تومان</strong></div>
+      </div>
     </div>
   </div>
-  <div class="card-footer bg-body-secondary">
-    <div class="d-flex justify-content-between">
-      <span>تعداد کل اقلام: <strong>{{ data.total_qty }}</strong></span>
-      <span class="text-danger">تخفیف کل: <strong>{{ '{:,}'.format(data.total_discount) }} تومان</strong></span>
-      <span class="text-success fs-5">قابل پرداخت: <strong>{{ '{:,}'.format(data.total_final) }} تومان</strong></span>
-    </div>
+  <div class="d-flex gap-2 mb-4">
+    <button type="submit" class="btn btn-success btn-lg" id="save-sale-edit"><i class="bi bi-check2-circle"></i> ذخیره تغییرات فاکتور</button>
+    <a href="/sales/{{ data.id }}" class="btn btn-outline-secondary btn-lg">انصراف</a>
   </div>
-</div>
+  <div id="sale-edit-message" class="alert d-none" role="status"></div>
+</form>
+{% else %}
+  {% if data.sale_values %}
+  <div class="card shadow-sm mb-3"><div class="card-header bg-secondary text-white"><i class="bi bi-info-circle"></i> اطلاعات فاکتور</div><div class="card-body"><div class="row g-3">
+    {% for v in data.sale_values %}<div class="col-md-4"><div class="border rounded p-2"><small class="text-body-secondary">{{ cols_by_id.get(v.column_id, '—') }}</small><div class="fw-semibold">{{ v.value }}</div></div></div>{% endfor %}
+  </div></div></div>
+  {% endif %}
+  <div class="card shadow-sm mb-3"><div class="card-header bg-primary text-white"><i class="bi bi-cart3"></i> اقلام</div><div class="card-body"><div class="table-responsive">
+    <table class="table table-striped align-middle"><thead class="table-dark"><tr><th>کالا</th><th>تعداد</th><th>قیمت DB</th><th>قیمت فروش</th><th>تخفیف/واحد</th><th>تخفیف ردیف</th><th>جمع</th></tr></thead><tbody>
+    {% for item in data["items"] %}<tr><td>{{ item.product_name }}</td><td>{{ item.quantity }}</td><td>{{ '{:,}'.format(item.db_unit_price) if item.db_unit_price is not none else '—' }}</td><td>{{ '{:,}'.format(item.manual_unit_price) }}</td><td>{{ '{:,}'.format(item.discount_per_unit) }}</td><td>{{ '{:,}'.format(item.discount_total or 0) }}</td><td><strong>{{ '{:,}'.format(item.final_line_total if item.final_line_total is not none else item.final_unit_price * item.quantity - (item.discount_total or 0) - (item.invoice_discount_share or 0)) }}</strong></td></tr>{% endfor %}
+    </tbody></table></div></div><div class="card-footer bg-body-secondary"><div class="d-flex justify-content-between flex-wrap gap-2"><span>تعداد کل اقلام: <strong>{{ data.total_qty }}</strong></span><span class="text-danger">تخفیف کل: <strong>{{ '{:,}'.format(data.total_discount) }} تومان</strong></span><span class="text-success fs-5">قابل پرداخت: <strong>{{ '{:,}'.format(data.total_final) }} تومان</strong></span></div></div></div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+{% if can_edit_sale and not has_returns %}<script src="/static/sale_edit.js" defer></script>{% endif %}
 {% endblock %}

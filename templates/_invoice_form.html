@@ -222,18 +222,18 @@
             {{ col.name }}{% if col.required %}<span class="text-danger">*</span>{% endif %}
           </label>
           {% if col.type == "text" %}
-            <input type="text" id="item-col-{{ col.id }}" class="form-control" data-item-col="{{ col.id }}">
+            <input type="text" id="item-col-{{ col.id }}" class="form-control" data-item-col="{{ col.id }}" data-required="{{ 1 if col.required else 0 }}">
           {% elif col.type == "number" %}
-            <input type="text" inputmode="numeric" id="item-col-{{ col.id }}" class="form-control" data-item-col="{{ col.id }}">
+            <input type="text" inputmode="numeric" id="item-col-{{ col.id }}" class="form-control" data-item-col="{{ col.id }}" data-required="{{ 1 if col.required else 0 }}">
           {% elif col.type == "choice" %}
-            <select id="item-col-{{ col.id }}" class="form-select" data-item-col="{{ col.id }}">
+            <select id="item-col-{{ col.id }}" class="form-select" data-item-col="{{ col.id }}" data-required="{{ 1 if col.required else 0 }}">
               <option value="">—</option>
               {% for opt in (col.options or "").split(",") %}
                 {% set o = opt.strip() %}{% if o %}<option value="{{ o }}">{{ o }}</option>{% endif %}
               {% endfor %}
             </select>
           {% else %}
-            <input type="text" id="item-col-{{ col.id }}" class="form-control" data-item-col="{{ col.id }}">
+            <input type="text" id="item-col-{{ col.id }}" class="form-control" data-item-col="{{ col.id }}" data-required="{{ 1 if col.required else 0 }}">
           {% endif %}
         </div>
         {% endfor %}
@@ -307,3 +307,40 @@
     </button>
   </div>
 </form>
+<!-- ویرایش فیلدهای سفارشی هر ردیف سبد -->
+<div class="modal fade" id="cart-item-details-modal" tabindex="-1" aria-labelledby="cart-item-details-title" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="cart-item-details-title">فیلدهای بیشتر کالا</h5>
+        <button type="button" class="btn-close ms-0" data-bs-dismiss="modal" aria-label="بستن"></button>
+      </div>
+      <div class="modal-body" id="cart-item-details-fields"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">انصراف</button>
+        <button type="button" class="btn btn-primary" id="cart-item-details-save">ذخیره تغییرات</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- انتخاب ثبت ساده یا صدور فاکتور؛ Enter به‌صورت پیش‌فرض فقط ثبت می‌کند -->
+<div class="modal fade" id="invoice-submit-choice" tabindex="-1" aria-labelledby="invoice-submit-choice-title" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="invoice-submit-choice-title">نحوه ثبت فاکتور</h5>
+        <button type="button" class="btn-close ms-0" data-bs-dismiss="modal" aria-label="بستن"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-2">فاکتور ذخیره شود یا نسخه قابل چاپ آن هم صادر شود؟</p>
+        <div id="invoice-submit-choice-summary" class="small text-body-secondary"></div>
+        <div class="form-text mt-2">با فشردن Enter، فقط ثبت انجام می‌شود.</div>
+      </div>
+      <div class="modal-footer flex-wrap">
+        <button type="button" class="btn btn-primary" id="invoice-save-only">فقط ثبت <span class="badge text-bg-light ms-1">Enter</span></button>
+        <button type="button" class="btn btn-success" id="invoice-save-and-print"><i class="bi bi-printer"></i> ثبت و صدور فاکتور</button>
+      </div>
+    </div>
+  </div>
+</div>
