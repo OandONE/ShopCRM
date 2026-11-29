@@ -73,6 +73,8 @@
             {% elif tx.kind == 'sale_delete_refund' %}بازگشت وجه حذف فاکتور
             {% elif tx.kind == 'sale_delete_no_refund' %}حذف فاکتور بدون بازپرداخت
             {% elif tx.kind == 'sale_restore_reversal' %}لغو بازپرداخت و بازیابی فاکتور
+            {% elif tx.kind == 'sale_edit_adjustment' %}تعدیل پرداخت فاکتور
+            {% elif tx.kind == 'sale_edit_customer_transfer' %}اصلاح پرداخت به‌علت تغییر مشتری فاکتور
             {% else %}{{ tx.kind }}{% endif %}
           </td>
           <td>

@@ -2609,7 +2609,7 @@ async def create_invoice(request: Request, user: User = Depends(require_user)):
                     raise HTTPException(400, f"محصول #{pid} یافت نشد یا غیرفعال است")
                 products_by_id[pid] = product
                 # db_unit_price and product_name are invoice snapshots; editing them
-                # must never modify the master product record
+                # must never modify the master product record.
                 db_price = db_price_override if "db_unit_price" in raw else product.price
                 purchase_price = product.purchase_price
                 pname = str(raw.get("product_name") or product.name).strip()
@@ -2793,6 +2793,11 @@ async def edit_sale_invoice(sale_id: int, request: Request, user: User = Depends
         raise HTTPException(403, "برای ویرایش فاکتور، دسترسی ثبت فاکتور لازم است")
 
     body = await request.json()
+    customer_id_raw = body.get("customer_id")
+    try:
+        requested_customer_id = int(customer_id_raw) if customer_id_raw not in (None, "", 0, "0") else None
+    except (ValueError, TypeError):
+        raise HTTPException(400, "مشتری انتخاب‌شده نامعتبر است")
     raw_items = body.get("items") or []
     if not isinstance(raw_items, list) or not raw_items:
         raise HTTPException(400, "فاکتور باید حداقل یک قلم داشته باشد")
@@ -2808,7 +2813,13 @@ async def edit_sale_invoice(sale_id: int, request: Request, user: User = Depends
         sale = s.get(Sale, sale_id)
         if not sale:
             raise HTTPException(404, "فاکتور پیدا نشد")
-        # Editing after a return would invalidate the historical return quantities/refunds.
+        old_customer_id = sale.customer_id
+        new_customer = s.get(Customer, requested_customer_id) if requested_customer_id else None
+        if requested_customer_id is not None and not new_customer:
+            raise HTTPException(400, "مشتری انتخاب‌شده پیدا نشد")
+        if requested_customer_id != old_customer_id and new_customer and not new_customer.is_active:
+            raise HTTPException(400, "امکان اتصال فاکتور به مشتری غیرفعال وجود ندارد")
+        # Editing after a return would invalidate the historical return quantities/refunds
         if s.exec(select(SaleReturn).where(SaleReturn.sale_id == sale_id)).first():
             raise HTTPException(400, "این فاکتور مرجوعی ثبت‌شده دارد و برای حفظ سوابق مرجوعی قابل ویرایش نیست")
 
@@ -2949,10 +2960,34 @@ async def edit_sale_invoice(sale_id: int, request: Request, user: User = Depends
         payable_total = max(0, subtotal_after_item_discounts - invoice_discount_amount)
         old_wallet_paid = int(getattr(sale, "wallet_paid", 0) or 0)
         new_wallet_paid = min(old_wallet_paid, payable_total)
-        if old_wallet_paid != new_wallet_paid:
+        customer_changed = requested_customer_id != old_customer_id
+        if new_wallet_paid > 0 and requested_customer_id is None:
+            raise HTTPException(400, "برای فاکتوری که پرداخت کیف پول دارد، باید مشتری متصل باشد")
+
+        if customer_changed:
+            # Keep the wallet ledger append-only: reverse the old customer's historical
+            # debit, then apply the still-valid wallet payment to the newly selected customer
+            if old_wallet_paid > 0 and old_customer_id is None:
+                raise HTTPException(400, "این فاکتور پرداخت کیف پول دارد اما مشتری قبلی آن مشخص نیست؛ ابتدا سوابق باید بررسی شود")
+            if old_wallet_paid > 0 and old_customer_id is not None:
+                s.add(WalletTransaction(
+                    customer_id=old_customer_id, amount=old_wallet_paid,
+                    kind="sale_edit_customer_transfer", reference_type="sale", reference_id=sale_id,
+                    note=f"برگشت اصلاحی پرداخت کیف پول بابت تغییر مشتری فاکتور {sale_id}",
+                    created_by_id=user.id,
+                ))
+            if new_wallet_paid > 0 and requested_customer_id is not None:
+                s.add(WalletTransaction(
+                    customer_id=requested_customer_id, amount=-new_wallet_paid,
+                    kind="sale_edit_customer_transfer", reference_type="sale", reference_id=sale_id,
+                    note=f"ثبت اصلاحی پرداخت کیف پول بابت اتصال فاکتور {sale_id}",
+                    created_by_id=user.id,
+                ))
+            sale.customer_id = requested_customer_id
+        elif old_wallet_paid != new_wallet_paid:
             if not sale.customer_id:
                 raise HTTPException(400, "این فاکتور پرداخت کیف پول دارد اما مشتری متصل ندارد؛ ابتدا سوابق آن باید بررسی شود")
-            # Preserve the existing wallet ledger: append only the difference.
+            # Preserve the existing wallet ledger: append only the difference
             s.add(WalletTransaction(
                 customer_id=sale.customer_id,
                 amount=old_wallet_paid - new_wallet_paid,
@@ -2984,6 +3019,9 @@ async def edit_sale_invoice(sale_id: int, request: Request, user: User = Depends
                     "items_count": len(prepared),
                     "invoice_discount": invoice_discount_amount,
                     "wallet_paid": new_wallet_paid,
+                    "old_customer_id": old_customer_id,
+                    "new_customer_id": requested_customer_id,
+                    "customer_changed": customer_changed,
                     "stock_adjustments": stock_adjustments,
                 }, ensure_ascii=False))
     return {"ok": True, "redirect": f"/sales/{sale_id}", "invoice_url": f"/invoice/{sale_id}",
