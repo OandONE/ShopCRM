@@ -79,10 +79,22 @@ body {
 }
 
 
-/* Permission labels remain readable in both light and dark themes */
-.permission-chip {
-  color: var(--bs-emphasis-color);
-  background-color: var(--bs-tertiary-bg);
-  border: 1px solid var(--bs-border-color);
+/* Admin permission chips: explicit colors avoid Bootstrap badge's default
+   white foreground leaking into the light theme */
+[data-bs-theme="light"] .permission-chip {
+  --bs-badge-color: #212529;
+  --bs-badge-bg: #f8f9fa;
+  color: #212529 !important;
+  background-color: #f8f9fa !important;
+  border: 1px solid #ced4da !important;
+  font-weight: 500;
+}
+
+[data-bs-theme="dark"] .permission-chip {
+  --bs-badge-color: #f8f9fa;
+  --bs-badge-bg: #343a40;
+  color: #f8f9fa !important;
+  background-color: #343a40 !important;
+  border: 1px solid #6c757d !important;
   font-weight: 500;
 }

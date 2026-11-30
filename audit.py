@@ -132,15 +132,33 @@ AUDIT_TARGET_LABELS = {
 }
 
 
-def audit_action_label(action: str) -> str:
-    """Return a Persian display label without changing the stored action key"""
-    if action in AUDIT_ACTION_LABELS:
-        return AUDIT_ACTION_LABELS[action]
-    # Some old/imported databases may contain one-character action codes
-    # Their original meaning is not recoverable from the code alone
-    if len(action or "") == 1 and (action or "").isalpha():
-        return "عملیات قدیمی (معنای نامشخص)"
-    return "سایر عملیات ثبت‌شده"
+def audit_action_label(action: str, target_type: str | None = None) -> str:
+    """Return a user-friendly Persian label while preserving the stored key
+
+    Current action keys are translated explicitly. Some older databases can
+    contain compact one-character codes; because their meaning cannot safely
+    be guessed, keep the exact code visible and add the related object type
+    This also keeps A/B/C options distinguishable in the filter dropdown
+    """
+    raw_action = str(action or "").strip()
+    if raw_action in AUDIT_ACTION_LABELS:
+        return AUDIT_ACTION_LABELS[raw_action]
+
+    # Be tolerant of case differences in imported legacy rows
+    lowered_action = raw_action.lower()
+    if lowered_action in AUDIT_ACTION_LABELS:
+        return AUDIT_ACTION_LABELS[lowered_action]
+
+    if len(raw_action) == 1 and raw_action.isalpha():
+        code = raw_action.upper()
+        target_label = AUDIT_TARGET_LABELS.get(target_type or "")
+        if target_label:
+            return f"عملیات قدیمی روی {target_label} (کد {code})"
+        return f"عملیات قدیمی (کد {code})"
+
+    if raw_action:
+        return f"عملیات ثبت‌شده ({raw_action})"
+    return "عملیات ثبت‌شده"
 
 
 def audit_target_label(target_type: str | None) -> str:

@@ -4035,11 +4035,31 @@ def owner_audit(request: Request, user: User = Depends(require_permission("view_
             stmt = stmt.where(AuditLog.action == action)
         total = s.exec(select(func.count()).select_from(AuditLog)).one()
         logs = s.exec(stmt.offset(offset).limit(PAGE_SIZE)).all()
-        actions = [r[0] for r in s.exec(
-            select(AuditLog.action).distinct().order_by(AuditLog.action)
-        ).all()]
-    action_labels = {item: audit_action_label(item) for item in actions}
-    log_action_labels = {log.id: audit_action_label(log.action) for log in logs}
+        action_target_rows = s.exec(
+            select(AuditLog.action, AuditLog.target_type).distinct()
+            .order_by(AuditLog.action, AuditLog.target_type)
+        ).all()
+        actions = sorted({row[0] for row in action_target_rows})
+
+    # Include the target section for legacy one-character action codes so
+    # separate old operations remain understandable in the filter list
+    targets_by_action = {}
+    for stored_action, stored_target in action_target_rows:
+        targets_by_action.setdefault(stored_action, set()).add(stored_target)
+
+    action_labels = {}
+    for item in actions:
+        targets = targets_by_action.get(item, set())
+        nonempty_targets = {target for target in targets if target}
+        target_hint = next(iter(nonempty_targets)) if len(nonempty_targets) == 1 else None
+        label = audit_action_label(item, target_hint)
+        if len(item or "") == 1 and item.isalpha() and len(nonempty_targets) > 1:
+            label = f"عملیات قدیمی (کد {item.upper()}؛ چند بخش)"
+        action_labels[item] = label
+
+    log_action_labels = {
+        log.id: audit_action_label(log.action, log.target_type) for log in logs
+    }
     log_target_labels = {log.id: audit_target_label(log.target_type) for log in logs}
     return render(request, "owner/audit.html",
                   logs=logs, total=total, offset=offset, page_size=PAGE_SIZE,
