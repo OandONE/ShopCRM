@@ -3,7 +3,7 @@
 {% block content %}
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
   <h2 class="h3 mb-0"><i class="bi bi-arrow-return-left"></i> مرجوعی فاکتورها</h2>
-  <a href="/sales" class="btn btn-outline-secondary">بازگشت به فروش‌ها</a>
+  {% if current_user.has_permission("view_sales") %}<a href="/sales" class="btn btn-outline-secondary">بازگشت به فروش‌ها</a>{% else %}<a href="/" class="btn btn-outline-secondary">بازگشت به داشبورد</a>{% endif %}
 </div>
 <div class="alert alert-info small">پذیرفتن یا نپذیرفتن مرجوعی بر عهده فروشنده است. این صفحه فقط ثبت تصمیم و محاسبه مبلغ و موجودی را انجام می‌دهد.</div>
 <div class="card shadow-sm">
@@ -18,7 +18,7 @@
           <td>{{ sale.items_summary or '—' }}</td>
           <td>{{ sale.returned_quantity }}</td>
           <td>{{ '{:,}'.format(sale.total) }} تومان</td>
-          <td><a class="btn btn-sm btn-primary" href="/sales/{{ sale.id }}/returns">ثبت / مشاهده مرجوعی</a></td>
+          <td><a class="btn btn-sm btn-primary" href="/sales/{{ sale.id }}/returns">{{ "ثبت / مشاهده مرجوعی" if current_user.has_permission("create_return") else "مشاهده مرجوعی" }}</a></td>
         </tr>
       {% else %}
         <tr><td colspan="6" class="text-center text-body-secondary py-4">فاکتوری برای نمایش وجود ندارد.</td></tr>

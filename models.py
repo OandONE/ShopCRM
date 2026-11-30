@@ -3,6 +3,8 @@ from sqlalchemy import UniqueConstraint
 from pydantic import NaiveDatetime
 from typing import Optional
 from datetime import datetime, timezone
+import json
+from permissions import LEGACY_FALLBACKS
 
 
 def utcnow_naive() -> datetime:
@@ -17,6 +19,8 @@ class User(SQLModel, table=True):
     password_hash: str
     full_name: Optional[str] = None
     role: str = Field(default="admin")
+    parent_user_id: Optional[int] = Field(default=None, foreign_key="user.id", index=True)
+    permissions_json: str = Field(default="{}")
     is_active: bool = True
     is_deleted: bool = False
     created_at: NaiveDatetime = Field(default_factory=utcnow_naive)
@@ -31,10 +35,32 @@ class User(SQLModel, table=True):
     can_view_current_columns: bool = False
     can_view_purchase_cost: bool = False
 
+    def permission_map(self) -> dict:
+        try:
+            values = json.loads(self.permissions_json or "{}")
+            return values if isinstance(values, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+
     def has_permission(self, name: str) -> bool:
         if self.role == "owner":
             return True
         if not self.is_active or self.is_deleted:
+            return False
+
+        explicit = self.permission_map()
+        if name in explicit:
+            return bool(explicit[name])
+
+        # Keep legacy database permissions working until an owner explicitly
+        # configures the administrator in the new permission editor
+        fallback = LEGACY_FALLBACKS.get(name)
+        if fallback:
+            for field_name in fallback:
+                if field_name == "__legacy_authenticated__":
+                    return True
+                if bool(getattr(self, field_name, False)):
+                    return True
             return False
         return bool(getattr(self, f"can_{name}", False))
 

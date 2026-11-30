@@ -36,23 +36,14 @@
         <li class="nav-item"><a class="nav-link" href="/"><i class="bi bi-house"></i> داشبورد</a></li>
 
         {# فروش، فاکتورها و مرجوعی‌ها #}
-        {% if current_user.has_permission('quick_sale') or current_user.has_permission('full_sale') or current_user.has_permission('view_sales') %}
+        {% if current_user.has_permission('quick_sale') or current_user.has_permission('full_sale') or current_user.has_permission('view_sales') or current_user.has_permission('view_returns') or current_user.has_permission('create_return') %}
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="salesMenu" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-            <i class="bi bi-receipt"></i> فروش و فاکتورها
-          </a>
+          <a class="nav-link dropdown-toggle" href="#" id="salesMenu" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-receipt"></i> فروش و فاکتورها</a>
           <ul class="dropdown-menu" aria-labelledby="salesMenu">
-            {% if current_user.has_permission('quick_sale') %}
-            <li><a class="dropdown-item" href="/quick"><i class="bi bi-lightning-charge"></i> ثبت فروش سریع</a></li>
-            {% endif %}
-            {% if current_user.has_permission('full_sale') %}
-            <li><a class="dropdown-item" href="/full"><i class="bi bi-pencil-square"></i> ثبت فروش کامل</a></li>
-            {% endif %}
-            {% if current_user.has_permission('view_sales') %}
-            <li><hr class="dropdown-divider"></li>
-            <li><a class="dropdown-item" href="/sales"><i class="bi bi-receipt-cutoff"></i> فهرست فروش‌ها</a></li>
-            <li><a class="dropdown-item" href="/returns"><i class="bi bi-arrow-return-left"></i> مرجوعی‌ها</a></li>
-            {% endif %}
+            {% if current_user.has_permission('quick_sale') %}<li><a class="dropdown-item" href="/quick"><i class="bi bi-lightning-charge"></i> ثبت فروش سریع</a></li>{% endif %}
+            {% if current_user.has_permission('full_sale') %}<li><a class="dropdown-item" href="/full"><i class="bi bi-pencil-square"></i> ثبت فروش کامل</a></li>{% endif %}
+            {% if current_user.has_permission('view_sales') %}<li><hr class="dropdown-divider"></li><li><a class="dropdown-item" href="/sales"><i class="bi bi-receipt-cutoff"></i> فهرست فروش‌ها</a></li>{% endif %}
+            {% if current_user.has_permission('view_returns') or current_user.has_permission('create_return') %}<li><a class="dropdown-item" href="/returns"><i class="bi bi-arrow-return-left"></i> مرجوعی‌ها</a></li>{% endif %}
           </ul>
         </li>
         {% endif %}
@@ -71,60 +62,54 @@
         {% endif %}
 
         {# مشتریان و کیف پول #}
+        {% if current_user.has_permission('view_customers') or current_user.has_permission('create_customer') or current_user.has_permission('view_wallet_returns') or current_user.has_permission('approve_wallet_returns') %}
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="customersMenu" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-            <i class="bi bi-people"></i> مشتریان و کیف پول
-          </a>
+          <a class="nav-link dropdown-toggle" href="#" id="customersMenu" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-people"></i> مشتریان و کیف پول</a>
           <ul class="dropdown-menu" aria-labelledby="customersMenu">
-            <li><a class="dropdown-item" href="/customers"><i class="bi bi-person-lines-fill"></i> فهرست مشتریان و کیف پول‌ها</a></li>
-            {% if current_user.is_owner() %}
-            <li><a class="dropdown-item" href="/wallet/returns"><i class="bi bi-wallet2"></i> تعیین تکلیف بازپرداخت‌ها</a></li>
-            {% endif %}
+            {% if current_user.has_permission('view_customers') or current_user.has_permission('create_customer') %}<li><a class="dropdown-item" href="/customers"><i class="bi bi-person-lines-fill"></i> فهرست مشتریان و کیف پول‌ها</a></li>{% endif %}
+            {% if current_user.has_permission('view_wallet_returns') or current_user.has_permission('approve_wallet_returns') %}<li><a class="dropdown-item" href="/wallet/returns"><i class="bi bi-wallet2"></i> تعیین تکلیف بازپرداخت‌ها</a></li>{% endif %}
           </ul>
         </li>
+        {% endif %}
 
         {# گزارش‌ها #}
-        {% if current_user.has_permission('view_reports') %}
+        {% if current_user.has_permission('view_reports') or current_user.has_permission('view_analytics') %}
         <li class="nav-item dropdown">
           <a class="nav-link dropdown-toggle" href="#" id="reportsMenu" role="button" data-bs-toggle="dropdown" aria-expanded="false">
             <i class="bi bi-graph-up"></i> گزارش‌ها
           </a>
           <ul class="dropdown-menu" aria-labelledby="reportsMenu">
-            <li><a class="dropdown-item" href="/reports"><i class="bi bi-graph-up"></i> گزارش فروش</a></li>
-            <li><a class="dropdown-item" href="/analytics"><i class="bi bi-bar-chart-line"></i> تحلیل پیشرفته</a></li>
+            {% if current_user.has_permission('view_reports') %}<li><a class="dropdown-item" href="/reports"><i class="bi bi-graph-up"></i> گزارش فروش</a></li>{% endif %}
+            {% if current_user.has_permission('view_analytics') %}<li><a class="dropdown-item" href="/analytics"><i class="bi bi-bar-chart-line"></i> تحلیل پیشرفته</a></li>{% endif %}
           </ul>
         </li>
         {% endif %}
 
         {# مدیریت محصولات، ستون‌ها و تنظیمات عملیاتی #}
-        {% if current_user.has_permission('manage_columns') or current_user.has_permission('manage_products') or current_user.has_permission('view_current_columns') or current_user.has_permission('view_sales') %}
+        {% if current_user.has_permission('view_products') or current_user.has_permission('create_product') or current_user.has_permission('edit_product') or current_user.has_permission('delete_product') or current_user.has_permission('view_current_columns') or current_user.has_permission('add_column') or current_user.has_permission('delete_column') or current_user.has_permission('view_product_history') or current_user.has_permission('view_stock_history') or current_user.has_permission('view_low_stock') or current_user.has_permission('manage_stock_alerts') or current_user.has_permission('bulk_price_update') or current_user.has_permission('manage_return_settings') %}
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="adminMenu" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-            <i class="bi bi-gear"></i> مدیریت
-          </a>
+          <a class="nav-link dropdown-toggle" href="#" id="adminMenu" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-gear"></i> مدیریت</a>
           <ul class="dropdown-menu" aria-labelledby="adminMenu">
-            <li><a class="dropdown-item" href="/admin"><i class="bi bi-box"></i> مدیریت محصولات</a></li>
-            <li><a class="dropdown-item" href="/low-stock"><i class="bi bi-exclamation-triangle"></i> کمبود موجودی</a></li>
+            {% if current_user.has_permission('view_products') or current_user.has_permission('create_product') or current_user.has_permission('edit_product') or current_user.has_permission('delete_product') or current_user.has_permission('view_current_columns') or current_user.has_permission('add_column') or current_user.has_permission('delete_column') %}<li><a class="dropdown-item" href="/admin"><i class="bi bi-box"></i> مدیریت محصولات و ستون‌ها</a></li>{% endif %}
+            {% if current_user.has_permission('view_low_stock') or current_user.has_permission('manage_stock_alerts') %}<li><a class="dropdown-item" href="/low-stock"><i class="bi bi-exclamation-triangle"></i> کمبود موجودی</a></li>{% endif %}
+            {% if current_user.has_permission('bulk_price_update') %}<li><a class="dropdown-item" href="/admin/bulk-price-update"><i class="bi bi-tags"></i> تغییر گروهی قیمت</a></li>{% endif %}
+            {% if current_user.has_permission('manage_return_settings') %}<li><a class="dropdown-item" href="/admin#return-settings"><i class="bi bi-arrow-return-left"></i> تنظیمات مرجوعی</a></li>{% endif %}
           </ul>
         </li>
         {% endif %}
 
-        {# امکانات مخصوص مالک #}
-        {% if current_user.is_owner() %}
+        {# پنل مدیریتی و دسترسی‌های واگذارشدنی #}
+        {% if current_user.has_permission('view_owner_dashboard') or current_user.has_permission('manage_categories') or current_user.has_permission('manage_admins') or current_user.has_permission('manage_store_settings') or current_user.has_permission('view_audit') or current_user.has_permission('view_deleted_sales') or current_user.has_permission('restore_deleted_sales') or current_user.has_permission('manage_backup') %}
         <li class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="ownerMenu" role="button" data-bs-toggle="dropdown" aria-expanded="false">
-            <i class="bi bi-shield-lock"></i> پنل مالک
-          </a>
+          <a class="nav-link dropdown-toggle" href="#" id="ownerMenu" role="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-shield-lock"></i> پنل مدیریت</a>
           <ul class="dropdown-menu" aria-labelledby="ownerMenu">
-            <li><a class="dropdown-item" href="/owner"><i class="bi bi-speedometer2"></i> داشبورد مالک</a></li>
-            <li><a class="dropdown-item" href="/owner/categories"><i class="bi bi-tags"></i> دسته‌بندی کالاها</a></li>
-            <li><a class="dropdown-item" href="/owner/users"><i class="bi bi-people"></i> مدیریت ادمین‌ها</a></li>
-            <li><a class="dropdown-item" href="/owner/users/new"><i class="bi bi-person-plus"></i> افزودن ادمین جدید</a></li>
-            <li><a class="dropdown-item" href="/owner/audit"><i class="bi bi-journal-text"></i> لاگ فعالیت‌ها</a></li>
-            <li><a class="dropdown-item" href="/owner/deleted-sales"><i class="bi bi-trash"></i> فروش‌های حذف‌شده</a></li>
-            <li><hr class="dropdown-divider"></li>
-            <li><a class="dropdown-item" href="/owner/settings"><i class="bi bi-shop"></i> تنظیمات فروشگاه</a></li>
-            <li><a class="dropdown-item" href="/backup"><i class="bi bi-hdd"></i> پشتیبان‌گیری</a></li>
+            {% if current_user.has_permission('view_owner_dashboard') %}<li><a class="dropdown-item" href="/owner"><i class="bi bi-speedometer2"></i> داشبورد مدیریتی</a></li>{% endif %}
+            {% if current_user.has_permission('manage_categories') %}<li><a class="dropdown-item" href="/owner/categories"><i class="bi bi-tags"></i> دسته‌بندی کالاها</a></li>{% endif %}
+            {% if current_user.has_permission('manage_admins') %}<li><a class="dropdown-item" href="/owner/users"><i class="bi bi-people"></i> مدیریت ادمین‌های زیرمجموعه</a></li>{% endif %}
+            {% if current_user.has_permission('manage_store_settings') %}<li><a class="dropdown-item" href="/owner/settings"><i class="bi bi-shop"></i> تنظیمات فروشگاه</a></li>{% endif %}
+            {% if current_user.has_permission('view_audit') %}<li><a class="dropdown-item" href="/owner/audit"><i class="bi bi-journal-text"></i> لاگ فعالیت‌ها</a></li>{% endif %}
+            {% if current_user.has_permission('view_deleted_sales') or current_user.has_permission('restore_deleted_sales') %}<li><a class="dropdown-item" href="/owner/deleted-sales"><i class="bi bi-trash"></i> فروش‌های حذف‌شده</a></li>{% endif %}
+            {% if current_user.has_permission('manage_backup') %}<li><a class="dropdown-item" href="/backup"><i class="bi bi-hdd"></i> پشتیبان‌گیری</a></li>{% endif %}
           </ul>
         </li>
         {% endif %}

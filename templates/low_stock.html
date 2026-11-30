@@ -49,12 +49,12 @@
               {% endif %}
             </td>
             <td class="text-center">
-              <form method="POST" action="/api/product/{{ a.id }}/ignore-low-stock" class="d-inline">
+              {% if can_manage_stock_alerts %}<form method="POST" action="/api/product/{{ a.id }}/ignore-low-stock" class="d-inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-sm btn-outline-secondary" title="نادیده گرفتن">
                   <i class="bi bi-eye-slash"></i> نادیده
                 </button>
-              </form>
+              </form>{% endif %}
             </td>
           </tr>
           {% endfor %}
@@ -92,12 +92,12 @@
             <td>{{ p.stock_quantity }}</td>
             <td>{{ p.low_stock_threshold or 0 }}</td>
             <td class="text-center">
-              <form method="POST" action="/api/product/{{ p.id }}/unignore-low-stock" class="d-inline">
+              {% if can_manage_stock_alerts %}<form method="POST" action="/api/product/{{ p.id }}/unignore-low-stock" class="d-inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-sm btn-outline-primary">
                   <i class="bi bi-eye"></i> لغو نادیده
                 </button>
-              </form>
+              </form>{% endif %}
             </td>
           </tr>
           {% endfor %}
@@ -114,7 +114,7 @@
     <i class="bi bi-list-check"></i> هشدارهای سفارشی
   </div>
   <div class="card-body">
-    <form method="POST" action="/api/custom-alert/add" class="row g-2 align-items-end mb-4">
+    {% if can_manage_stock_alerts %}<form method="POST" action="/api/custom-alert/add" class="row g-2 align-items-end mb-4">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <div class="col-md-4">
         <label class="form-label small">نام کالا / مورد</label>
@@ -131,7 +131,7 @@
       <div class="col-md-2">
         <button type="submit" class="btn btn-info w-100"><i class="bi bi-plus-lg"></i> افزودن</button>
       </div>
-    </form>
+    </form>{% endif %}
 
     {% set active_custom = custom_alerts|selectattr('is_ignored', 'false')|list %}
     {% set ignored_custom = custom_alerts|selectattr('is_ignored', 'true')|list %}
@@ -155,14 +155,14 @@
             <td>{{ c.desired_quantity }}</td>
             <td>{{ c.note or '—' }}</td>
             <td class="text-center">
-              <form method="POST" action="/api/custom-alert/{{ c.id }}/ignore" class="d-inline">
+              {% if can_manage_stock_alerts %}<form method="POST" action="/api/custom-alert/{{ c.id }}/ignore" class="d-inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-sm btn-outline-secondary">نادیده</button>
               </form>
               <form method="POST" action="/api/custom-alert/{{ c.id }}/delete" class="d-inline" onsubmit="return confirm('حذف شود؟')">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-sm btn-outline-danger">حذف</button>
-              </form>
+              </form>{% endif %}
             </td>
           </tr>
           {% endfor %}
@@ -188,14 +188,14 @@
             <td>{{ c.name }}</td>
             <td>{{ c.desired_quantity }}</td>
             <td class="text-center">
-              <form method="POST" action="/api/custom-alert/{{ c.id }}/unignore" class="d-inline">
+              {% if can_manage_stock_alerts %}<form method="POST" action="/api/custom-alert/{{ c.id }}/unignore" class="d-inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-sm btn-outline-primary">لغو نادیده</button>
               </form>
               <form method="POST" action="/api/custom-alert/{{ c.id }}/delete" class="d-inline" onsubmit="return confirm('حذف شود؟')">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn btn-sm btn-outline-danger">حذف</button>
-              </form>
+              </form>{% endif %}
             </td>
           </tr>
           {% endfor %}
@@ -212,7 +212,7 @@
 
 <div class="alert alert-light border">
   <strong>نکته:</strong> هشدارهای خودکار وقتی موجودی کالا به حد تعیین‌شده (یا کمتر) برسد نمایش داده می‌شوند.
-  حد هشدار هر کالا را از صفحه <a href="/admin">مدیریت محصولات</a> می‌توانی تنظیم کنی (پیش‌فرض ۰).
+  {% if current_user.has_permission("edit_product") %}حد هشدار هر کالا را از صفحه <a href="/admin">مدیریت محصولات</a> می‌توانی تنظیم کنی (پیش‌فرض ۰).{% endif %}
   وضعیت موجودی بر اساس فاصله از حد هشدار محاسبه می‌شود.
 </div>
 {% endblock %}

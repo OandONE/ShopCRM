@@ -17,6 +17,7 @@
       {% endif %}
     </div></div>
   </div>
+  {% if current_user.has_permission('topup_wallet') %}
   <div class="col-md-8">
     <div class="card shadow-sm h-100"><div class="card-header bg-success text-white">ثبت شارژ کیف پول</div><div class="card-body">
       <form method="post" action="/api/customers/{{ customer.id }}/topup" class="row g-2 align-items-end">
@@ -28,8 +29,10 @@
       <div class="small text-body-secondary mt-2">ثبت شارژ به معنی ثبت دریافت وجه است؛ صحت دریافت وجه توسط ادمین بررسی می‌شود.</div>
     </div></div>
   </div>
+  {% endif %}
 </div>
 
+{% if current_user.has_permission('edit_customer') %}
 <div class="card shadow-sm mb-4">
   <div class="card-header bg-secondary text-white">اطلاعات مشتری</div>
   <div class="card-body">
@@ -43,6 +46,7 @@
     </form>
   </div>
 </div>
+{% endif %}
 
 <div class="card shadow-sm mb-4">
   <div class="card-header bg-secondary text-white">فاکتورهای متصل به این مشتری</div>
@@ -50,7 +54,7 @@
     <thead><tr><th>فاکتور</th><th>تاریخ</th><th>پرداخت نقدی</th><th>پرداخت کیف پول</th></tr></thead>
     <tbody>
     {% for sale in sales %}
-      <tr><td><a href="/sales/{{ sale.id }}">#{{ sale.id }}</a></td><td>{{ sale.created_at.strftime('%Y-%m-%d %H:%M') }}</td><td>{% if sale.cash_paid is not none %}{{ '{:,}'.format(sale.cash_paid or 0) }} تومان{% else %}ثبت نشده{% endif %}</td><td>{{ '{:,}'.format(sale.wallet_paid or 0) }} تومان</td></tr>
+      <tr><td>{% if current_user.has_permission('view_sales') or current_user.has_permission('edit_sale') %}<a href="/sales/{{ sale.id }}">#{{ sale.id }}</a>{% else %}#{{ sale.id }}{% endif %}</td><td>{{ sale.created_at.strftime('%Y-%m-%d %H:%M') }}</td><td>{% if sale.cash_paid is not none %}{{ '{:,}'.format(sale.cash_paid or 0) }} تومان{% else %}ثبت نشده{% endif %}</td><td>{{ '{:,}'.format(sale.wallet_paid or 0) }} تومان</td></tr>
     {% else %}<tr><td colspan="4" class="text-center text-body-secondary">فاکتور متصل ثبت نشده است.</td></tr>{% endfor %}
     </tbody></table></div>
     {% if sales|length == 30 %}<div class="small text-body-secondary mt-2">حداکثر ۳۰ فاکتور اخیر نمایش داده شده است.</div>{% endif %}

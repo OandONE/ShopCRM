@@ -5,6 +5,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import SQLModel, Session, create_engine, select, func
 from sqlalchemy import Float, cast, desc, update as sa_update, and_, or_, exists
+from permissions import PERMISSION_GROUPS, PERMISSION_KEYS, PERMISSION_LABELS
 from models import (
     User, UserSession, StoreSettings, AuditLog,
     BulkPriceUpdateOperation, BulkPriceUpdateItem,
@@ -184,6 +185,8 @@ def _migrate_legacy_schema() -> None:
     additions = {
         "user": {
             "can_view_purchase_cost": "BOOLEAN NOT NULL DEFAULT 0",
+            "parent_user_id": "INTEGER REFERENCES user(id)",
+            "permissions_json": "TEXT NOT NULL DEFAULT '{}'",
         },
         "storesettings": {
             "paper_size": "TEXT NOT NULL DEFAULT 'A5'",
@@ -226,6 +229,9 @@ def _migrate_legacy_schema() -> None:
             for column, ddl in columns.items():
                 if column not in present:
                     conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_user_parent_user_id ON user(parent_user_id)"
+        )
 
 
 def gregorian_to_jalali(gy: int, gm: int, gd: int) -> tuple[int, int, int]:
@@ -361,6 +367,92 @@ def require_permission(name: str):
             raise HTTPException(302, headers={"Location": "/"})
         return user
     return checker
+
+
+def require_any_permission(*names: str):
+    def checker(request: Request) -> User:
+        user = require_user(request)
+        if not any(user.has_permission(name) for name in names):
+            if _is_api(request):
+                raise HTTPException(403, "دسترسی ندارید")
+            raise HTTPException(302, headers={"Location": "/"})
+        return user
+    return checker
+
+
+def _managed_user_or_404(session: Session, manager: User, target_id: int) -> User:
+    target = session.get(User, target_id)
+    if not target or target.is_deleted or target.role == "owner":
+        raise HTTPException(404, "ادمین پیدا نشد")
+    if not manager.is_owner() and target.parent_user_id != manager.id:
+        # Do not disclose whether an account outside this manager's scope exists
+        raise HTTPException(404, "ادمین پیدا نشد")
+    return target
+
+
+def _submitted_permissions(form, manager: User) -> dict[str, bool]:
+    allowed = set(PERMISSION_KEYS) if manager.is_owner() else {
+        key for key in PERMISSION_KEYS if manager.has_permission(key)
+    }
+    submitted = {key for key in PERMISSION_KEYS if form.get(key) == "on"}
+    forbidden = submitted - allowed
+    if forbidden:
+        raise HTTPException(403, "امکان واگذاری دسترسی‌ای که خودتان ندارید وجود ندارد")
+    return {key: key in submitted for key in PERMISSION_KEYS}
+
+
+def _sync_legacy_permission_columns(target: User, permissions: dict[str, bool]) -> None:
+    target.can_quick_sale = permissions.get("quick_sale", False)
+    target.can_full_sale = permissions.get("full_sale", False)
+    target.can_search = permissions.get("search", False)
+    target.can_view_reports = permissions.get("view_reports", False)
+    target.can_view_sales = permissions.get("view_sales", False)
+    target.can_manage_columns = permissions.get("add_column", False) or permissions.get("delete_column", False)
+    target.can_manage_products = any(permissions.get(key, False) for key in (
+        "view_products", "create_product", "edit_product", "delete_product",
+        "view_low_stock", "manage_stock_alerts", "view_stock_history", "bulk_price_update",
+    ))
+    target.can_view_current_columns = permissions.get("view_current_columns", False)
+    target.can_view_purchase_cost = permissions.get("view_purchase_cost", False)
+
+
+def _permission_groups_for_manager(manager: User):
+    groups = []
+    for group_name, entries in PERMISSION_GROUPS:
+        allowed_entries = [entry for entry in entries
+                           if manager.is_owner() or manager.has_permission(entry[0])]
+        if allowed_entries:
+            groups.append((group_name, allowed_entries))
+    return groups
+
+
+def _deactivate_descendant_tree(session: Session, parent_id: int) -> None:
+    children = session.exec(
+        select(User).where(User.parent_user_id == parent_id, User.is_deleted == False)
+    ).all()
+    for child in children:
+        child.is_active = False
+        session.add(child)
+        for sess in session.exec(select(UserSession).where(UserSession.user_id == child.id)).all():
+            session.delete(sess)
+        _deactivate_descendant_tree(session, child.id)
+
+
+def _prune_descendant_permissions(session: Session, parent: User) -> None:
+    """Keep every child/grandchild permission within its live parent's grants"""
+    children = session.exec(
+        select(User).where(User.parent_user_id == parent.id, User.is_deleted == False)
+    ).all()
+    for child in children:
+        prior = child.permission_map()
+        effective = {}
+        for key in PERMISSION_KEYS:
+            child_had = bool(prior[key]) if key in prior else child.has_permission(key)
+            effective[key] = child_had and parent.has_permission(key)
+        child.permissions_json = json.dumps(effective, ensure_ascii=False, sort_keys=True)
+        _sync_legacy_permission_columns(child, effective)
+        session.add(child)
+        _prune_descendant_permissions(session, child)
 
 
 def require_owner(request: Request) -> User:
@@ -1193,7 +1285,7 @@ def index(request: Request, user: User = Depends(require_user)):
         low_count = 0
         custom_count = 0
         custom_preview = []
-        if user.has_permission("manage_products") or user.is_owner():
+        if user.has_permission("view_low_stock"):
             products = s.exec(select(Product).where(Product.is_active == True)).all()
             for p in products:
                 if p.low_stock_ignored:
@@ -1257,15 +1349,17 @@ def shortcuts_page(request: Request, user: User = Depends(require_user)):
 # Customers and wallet
 
 @app.get("/customers", response_class=HTMLResponse)
-def customers_page(request: Request, user: User = Depends(require_user)):
+def customers_page(request: Request, user: User = Depends(require_any_permission("view_customers", "create_customer"))):
     with Session(engine) as s:
-        customers = s.exec(select(Customer).order_by(Customer.full_name, Customer.id)).all()
+        customers = (s.exec(select(Customer).order_by(Customer.full_name, Customer.id)).all()
+                     if user.has_permission("view_customers") else [])
         balances = {customer.id: _wallet_balance(s, customer.id) for customer in customers}
-    return render(request, "customers.html", customers=customers, balances=balances)
+    return render(request, "customers.html", customers=customers, balances=balances,
+                  can_view_customers=user.has_permission("view_customers"))
 
 
 @app.get("/customers/{customer_id}", response_class=HTMLResponse)
-def customer_detail_page(customer_id: int, request: Request, user: User = Depends(require_user)):
+def customer_detail_page(customer_id: int, request: Request, user: User = Depends(require_permission("view_customers"))):
     with Session(engine) as s:
         customer = s.get(Customer, customer_id)
         if not customer:
@@ -1282,7 +1376,7 @@ def customer_detail_page(customer_id: int, request: Request, user: User = Depend
 
 
 @app.get("/api/customers/options")
-def customer_options(user: User = Depends(require_user)):
+def customer_options(user: User = Depends(require_any_permission("view_customers", "quick_sale", "full_sale", "edit_sale"))):
     with Session(engine) as s:
         customers = s.exec(select(Customer).where(Customer.is_active == True)
                             .order_by(Customer.full_name)).all()
@@ -1297,7 +1391,7 @@ def customer_options(user: User = Depends(require_user)):
 
 
 @app.post("/api/customers/create")
-async def create_customer(request: Request, user: User = Depends(require_user)):
+async def create_customer(request: Request, user: User = Depends(require_permission("create_customer"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     full_name = str(form.get("full_name", "")).strip()[:180]
@@ -1318,7 +1412,7 @@ async def create_customer(request: Request, user: User = Depends(require_user)):
 
 
 @app.post("/api/customers/{customer_id}/update")
-async def update_customer(customer_id: int, request: Request, user: User = Depends(require_user)):
+async def update_customer(customer_id: int, request: Request, user: User = Depends(require_permission("edit_customer"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     full_name = str(form.get("full_name", "")).strip()[:180]
@@ -1340,7 +1434,7 @@ async def update_customer(customer_id: int, request: Request, user: User = Depen
 
 
 @app.post("/api/customers/{customer_id}/topup")
-async def customer_wallet_topup(customer_id: int, request: Request, user: User = Depends(require_user)):
+async def customer_wallet_topup(customer_id: int, request: Request, user: User = Depends(require_permission("topup_wallet"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     try:
@@ -1365,7 +1459,7 @@ async def customer_wallet_topup(customer_id: int, request: Request, user: User =
 
 
 @app.get("/wallet/returns", response_class=HTMLResponse)
-def wallet_return_queue(request: Request, user: User = Depends(require_owner)):
+def wallet_return_queue(request: Request, user: User = Depends(require_any_permission("view_wallet_returns", "approve_wallet_returns"))):
     with Session(engine) as s:
         pending = s.exec(select(SaleReturn).where(SaleReturn.refund_method.is_(None))
                           .order_by(desc(SaleReturn.created_at))).all()
@@ -1378,7 +1472,7 @@ def wallet_return_queue(request: Request, user: User = Depends(require_owner)):
 
 
 @app.post("/api/owner/wallet-returns/{return_id}/approve")
-async def approve_wallet_return(return_id: int, request: Request, user: User = Depends(require_owner)):
+async def approve_wallet_return(return_id: int, request: Request, user: User = Depends(require_permission("approve_wallet_returns"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     method = str(form.get("refund_method", "")).strip()
@@ -1414,18 +1508,22 @@ async def approve_wallet_return(return_id: int, request: Request, user: User = D
 # Admin page
 
 @app.get("/admin", response_class=HTMLResponse)
-def admin_page(request: Request, user: User = Depends(require_user)):
-    has_any = (user.has_permission("manage_columns")
-               or user.has_permission("manage_products")
-               or user.has_permission("view_current_columns")
-               or user.has_permission("view_sales"))
-    if not has_any:
-        return RedirectResponse("/", status_code=303)
+def admin_page(request: Request, user: User = Depends(require_any_permission(
+    "view_products", "create_product", "edit_product", "delete_product",
+    "view_current_columns", "add_column", "delete_column",
+    "view_product_history", "view_stock_history", "manage_return_settings",
+))):
+    can_access_products = any(user.has_permission(key) for key in (
+        "view_products", "create_product", "edit_product", "delete_product",
+        "view_product_history", "view_stock_history"
+    ))
+    can_access_columns = any(user.has_permission(key) for key in (
+        "view_current_columns", "add_column", "delete_column"
+    ))
     with Session(engine) as s:
-        columns = _get_columns(s) if (user.has_permission("view_current_columns")
-                                       or user.has_permission("manage_columns")) else []
-        products = s.exec(select(Product).order_by(Product.name)).all() if user.has_permission("manage_products") else []
-        categories = s.exec(select(Category)).all() if user.has_permission("manage_products") else []
+        columns = _get_columns(s) if can_access_columns else []
+        products = s.exec(select(Product).order_by(Product.name)).all() if can_access_products else []
+        categories = s.exec(select(Category)).all() if can_access_products else []
         categories.sort(key=lambda category: _persian_product_sort_key(category.name))
         product_ids = [p.id for p in products]
         product_category_ids: dict[int, list[int]] = {pid: [] for pid in product_ids}
@@ -1441,31 +1539,39 @@ def admin_page(request: Request, user: User = Depends(require_user)):
         product_creators = {}
         for p in products:
             if p.created_by_id:
-                u = s.get(User, p.created_by_id)
-                if u:
-                    product_creators[p.id] = u.username
+                creator = s.get(User, p.created_by_id)
+                if creator:
+                    product_creators[p.id] = creator.username
         category_options = [{"id": c.id, "name": c.name} for c in categories]
         category_names = {c.id: c.name for c in categories}
         product_category_names = {
             pid: [category_names[cid] for cid in ids if cid in category_names]
             for pid, ids in product_category_ids.items()
         }
-    return render(request, "admin.html", columns=columns, products=products,
-                  categories=category_options, product_category_ids=product_category_ids,
-                  product_category_names=product_category_names,
-                  product_creators=product_creators,
-                  return_deduction_percent=return_deduction_percent,
-                  near_border_percent=near_border_percent,
-                  can_view_purchase_cost=user.has_permission("view_purchase_cost"))
-
+    return render(
+        request, "admin.html", columns=columns, products=products,
+        categories=category_options, product_category_ids=product_category_ids,
+        product_category_names=product_category_names, product_creators=product_creators,
+        return_deduction_percent=return_deduction_percent,
+        near_border_percent=near_border_percent,
+        can_view_purchase_cost=user.has_permission("view_purchase_cost"),
+        can_view_products=user.has_permission("view_products"),
+        can_create_product=user.has_permission("create_product"),
+        can_edit_product=user.has_permission("edit_product"),
+        can_delete_product=user.has_permission("delete_product"),
+        can_view_columns=user.has_permission("view_current_columns"),
+        can_add_column=user.has_permission("add_column"),
+        can_delete_column=user.has_permission("delete_column"),
+        can_manage_return_settings=user.has_permission("manage_return_settings"),
+        can_view_product_history=user.has_permission("view_product_history"),
+        can_view_stock_history=user.has_permission("view_stock_history"),
+    )
 
 
 # Low stock alerts
 
 @app.get("/low-stock", response_class=HTMLResponse)
-def low_stock_page(request: Request, user: User = Depends(require_user)):
-    if not (user.has_permission("manage_products") or user.is_owner()):
-        return RedirectResponse("/", status_code=303)
+def low_stock_page(request: Request, user: User = Depends(require_any_permission("view_low_stock", "manage_stock_alerts"))):
     with Session(engine) as s:
         settings = s.exec(select(StoreSettings)).first()
         near_pct = (settings.near_border_percent if settings else 10) or 10
@@ -1501,11 +1607,12 @@ def low_stock_page(request: Request, user: User = Depends(require_user)):
     return render(request, "low_stock.html",
                   auto_alerts=auto_alerts,
                   custom_alerts=custom_alerts,
-                  ignored_products=ignored_products)
+                  ignored_products=ignored_products,
+                  can_manage_stock_alerts=user.has_permission("manage_stock_alerts"))
 
 
 @app.post("/api/product/{pid}/ignore-low-stock")
-async def ignore_low_stock(pid: int, request: Request, user: User = Depends(require_permission("manage_products"))):
+async def ignore_low_stock(pid: int, request: Request, user: User = Depends(require_permission("manage_stock_alerts"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     with Session(engine) as s:
@@ -1522,7 +1629,7 @@ async def ignore_low_stock(pid: int, request: Request, user: User = Depends(requ
 
 
 @app.post("/api/product/{pid}/unignore-low-stock")
-async def unignore_low_stock(pid: int, request: Request, user: User = Depends(require_permission("manage_products"))):
+async def unignore_low_stock(pid: int, request: Request, user: User = Depends(require_permission("manage_stock_alerts"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     with Session(engine) as s:
@@ -1538,7 +1645,7 @@ async def unignore_low_stock(pid: int, request: Request, user: User = Depends(re
 
 
 @app.post("/api/custom-alert/add")
-async def add_custom_alert(request: Request, user: User = Depends(require_permission("manage_products"))):
+async def add_custom_alert(request: Request, user: User = Depends(require_permission("manage_stock_alerts"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     name = str(form.get("name", "")).strip()
@@ -1564,7 +1671,7 @@ async def add_custom_alert(request: Request, user: User = Depends(require_permis
 
 
 @app.post("/api/custom-alert/{aid}/delete")
-async def delete_custom_alert(aid: int, request: Request, user: User = Depends(require_permission("manage_products"))):
+async def delete_custom_alert(aid: int, request: Request, user: User = Depends(require_permission("manage_stock_alerts"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     with Session(engine) as s:
@@ -1579,7 +1686,7 @@ async def delete_custom_alert(aid: int, request: Request, user: User = Depends(r
 
 
 @app.post("/api/custom-alert/{aid}/unignore")
-async def unignore_custom_alert(aid: int, request: Request, user: User = Depends(require_permission("manage_products"))):
+async def unignore_custom_alert(aid: int, request: Request, user: User = Depends(require_permission("manage_stock_alerts"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     with Session(engine) as s:
@@ -1594,7 +1701,7 @@ async def unignore_custom_alert(aid: int, request: Request, user: User = Depends
 
 
 @app.post("/api/custom-alert/{aid}/ignore")
-async def ignore_custom_alert(aid: int, request: Request, user: User = Depends(require_permission("manage_products"))):
+async def ignore_custom_alert(aid: int, request: Request, user: User = Depends(require_permission("manage_stock_alerts"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     with Session(engine) as s:
@@ -1612,7 +1719,7 @@ async def ignore_custom_alert(aid: int, request: Request, user: User = Depends(r
 
 @app.get("/admin/bulk-price-update", response_class=HTMLResponse)
 def bulk_price_update_page(request: Request,
-                           user: User = Depends(require_permission("manage_products"))):
+                           user: User = Depends(require_permission("bulk_price_update"))):
     with Session(engine) as s:
         categories = s.exec(select(Category)).all()
         categories.sort(key=lambda category: _persian_product_sort_key(category.name))
@@ -1647,7 +1754,7 @@ async def _read_bulk_json(request: Request) -> dict:
 @app.post("/api/bulk-price/preview")
 async def bulk_price_update_preview(
     request: Request,
-    user: User = Depends(require_permission("manage_products")),
+    user: User = Depends(require_permission("bulk_price_update")),
 ):
     verify_csrf_header(request)
     payload = await _read_bulk_json(request)
@@ -1683,7 +1790,7 @@ async def bulk_price_update_preview(
 @app.post("/api/bulk-price/apply")
 async def bulk_price_update_apply(
     request: Request,
-    user: User = Depends(require_permission("manage_products")),
+    user: User = Depends(require_permission("bulk_price_update")),
 ):
     verify_csrf_header(request)
     payload = await _read_bulk_json(request)
@@ -1775,7 +1882,7 @@ async def bulk_price_update_apply(
 async def bulk_price_update_rollback(
     operation_id: int,
     request: Request,
-    user: User = Depends(require_permission("manage_products")),
+    user: User = Depends(require_permission("bulk_price_update")),
 ):
     verify_csrf_header(request)
     rolled_back_count = 0
@@ -1997,7 +2104,7 @@ def sales_page(request: Request, user: User = Depends(require_permission("view_s
 
 
 @app.get("/returns", response_class=HTMLResponse)
-def returns_index(request: Request, user: User = Depends(require_permission("view_sales"))):
+def returns_index(request: Request, user: User = Depends(require_any_permission("view_returns", "create_return"))):
     with Session(engine) as s:
         sales = s.exec(select(Sale).order_by(desc(Sale.id)).limit(100)).all()
         rows = []
@@ -2024,7 +2131,7 @@ def returns_index(request: Request, user: User = Depends(require_permission("vie
 
 @app.get("/sales/{sale_id}/returns", response_class=HTMLResponse)
 def sale_returns_page(sale_id: int, request: Request,
-                      user: User = Depends(require_permission("view_sales"))):
+                      user: User = Depends(require_any_permission("view_returns", "create_return"))):
     with Session(engine) as s:
         sale = s.get(Sale, sale_id)
         if not sale:
@@ -2077,12 +2184,13 @@ def sale_returns_page(sale_id: int, request: Request,
                 "items": details,
             })
     return render(request, "sale_returns.html", sale=sale, item_rows=item_rows,
-                  return_rows=return_rows, deduction_percent=deduction_percent)
+                  return_rows=return_rows, deduction_percent=deduction_percent,
+                  can_create_return=user.has_permission("create_return"))
 
 
 @app.post("/api/sales/{sale_id}/returns")
 async def create_sale_return(sale_id: int, request: Request,
-                             user: User = Depends(require_permission("view_sales"))):
+                             user: User = Depends(require_permission("create_return"))):
     verify_csrf_header(request)
     body = await request.json()
     if not body.get("accepted_by_seller"):
@@ -2196,9 +2304,9 @@ async def create_sale_return(sale_id: int, request: Request,
 
 
 @app.get("/sales/{sale_id}", response_class=HTMLResponse)
-def sale_detail(sale_id: int, request: Request, user: User = Depends(require_user)):
-    can_edit_sale = user.has_permission("quick_sale") or user.has_permission("full_sale")
-    if not (can_edit_sale or user.has_permission("view_sales")):
+def sale_detail(sale_id: int, request: Request, user: User = Depends(require_any_permission("view_sales", "edit_sale", "view_invoice"))):
+    can_edit_sale = user.has_permission("edit_sale")
+    if not (can_edit_sale or user.has_permission("view_sales") or user.has_permission("view_invoice")):
         raise HTTPException(403, "دسترسی مشاهده این فاکتور را ندارید")
     with Session(engine) as s:
         sale = s.get(Sale, sale_id)
@@ -2223,7 +2331,7 @@ def sale_detail(sale_id: int, request: Request, user: User = Depends(require_use
 
 @app.get("/invoice/{sale_id}", response_class=HTMLResponse)
 def invoice_page(sale_id: int, request: Request,
-                 user: User = Depends(require_user)):
+                 user: User = Depends(require_permission("view_invoice"))):
     with Session(engine) as s:
         sale = s.get(Sale, sale_id)
         if not sale:
@@ -2300,7 +2408,7 @@ async def sales_query(request: Request, user: User = Depends(require_permission(
 
 
 @app.post("/api/sales/export.csv")
-async def sales_export(request: Request, user: User = Depends(require_permission("view_sales"))):
+async def sales_export(request: Request, user: User = Depends(require_permission("export_sales"))):
     verify_csrf_header(request)
     body = await request.json()
     ids = _query_sale_ids(body)
@@ -2457,7 +2565,7 @@ def _query_sale_ids(body: dict) -> list[int]:
 # API: price words
 
 @app.get("/api/price-to-words")
-def price_to_words(price: str = "", user: User = Depends(require_user)):
+def price_to_words(price: str = "", user: User = Depends(require_any_permission("quick_sale", "full_sale"))):
     try:
         p = int(price)
     except (ValueError, TypeError):
@@ -2468,7 +2576,7 @@ def price_to_words(price: str = "", user: User = Depends(require_user)):
 # API: products search (by price)
 
 @app.get("/api/search-products")
-def search_products(q: str = "", user: User = Depends(require_user)):
+def search_products(q: str = "", user: User = Depends(require_any_permission("search", "quick_sale", "full_sale", "view_products"))):
     normalized_query = _normalize_product_search(q)
     with Session(engine) as s:
         stmt = select(Product).where(Product.is_active == True)  # type: ignore
@@ -2497,7 +2605,7 @@ def search_products(q: str = "", user: User = Depends(require_user)):
 # API: columns (by virtual item fields)
 
 @app.get("/api/columns")
-def list_columns(user: User = Depends(require_user)):
+def list_columns(user: User = Depends(require_any_permission("quick_sale", "full_sale", "search", "view_sales", "view_current_columns"))):
     with Session(engine) as s:
         cols = _get_columns(s)
         result = [
@@ -2787,10 +2895,8 @@ async def create_invoice(request: Request, user: User = Depends(require_user)):
 
 # API: edit an existing invoice. Only invoice snapshots and related ledgers are updated.
 @app.post("/api/sales/{sale_id}/edit")
-async def edit_sale_invoice(sale_id: int, request: Request, user: User = Depends(require_user)):
+async def edit_sale_invoice(sale_id: int, request: Request, user: User = Depends(require_permission("edit_sale"))):
     verify_csrf_header(request)
-    if not (user.has_permission("quick_sale") or user.has_permission("full_sale")):
-        raise HTTPException(403, "برای ویرایش فاکتور، دسترسی ثبت فاکتور لازم است")
 
     body = await request.json()
     customer_id_raw = body.get("customer_id")
@@ -3031,7 +3137,7 @@ async def edit_sale_invoice(sale_id: int, request: Request, user: User = Depends
 # API: delete sale (by backup)
 
 @app.post("/api/sale/delete")
-async def delete_sale(request: Request, user: User = Depends(require_permission("view_sales"))):
+async def delete_sale(request: Request, user: User = Depends(require_permission("delete_sale"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     try:
@@ -3261,7 +3367,7 @@ async def search_advanced(request: Request, user: User = Depends(require_permiss
 # API: admin columns/products
 
 @app.post("/api/column/add")
-async def add_column(request: Request, user: User = Depends(require_permission("manage_columns"))):
+async def add_column(request: Request, user: User = Depends(require_permission("add_column"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     name = str(form.get("name", "")).strip() or "ستون جدید"
@@ -3289,7 +3395,7 @@ async def add_column(request: Request, user: User = Depends(require_permission("
 
 
 @app.post("/api/column/delete")
-async def delete_column(request: Request, user: User = Depends(require_permission("manage_columns"))):
+async def delete_column(request: Request, user: User = Depends(require_permission("delete_column"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     try:
@@ -3327,7 +3433,7 @@ def _parse_stock_value(raw, field_label: str = "موجودی") -> int:
 
 
 @app.post("/api/product/add")
-async def add_product(request: Request, user: User = Depends(require_permission("manage_products"))):
+async def add_product(request: Request, user: User = Depends(require_permission("create_product"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     name = str(form.get("name", "")).strip()
@@ -3370,7 +3476,7 @@ async def add_product(request: Request, user: User = Depends(require_permission(
 
 
 @app.post("/api/product/{pid}/update")
-async def update_product(pid: int, request: Request, user: User = Depends(require_permission("manage_products"))):
+async def update_product(pid: int, request: Request, user: User = Depends(require_permission("edit_product"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     new_name = str(form.get("name", "")).strip()
@@ -3436,7 +3542,7 @@ async def update_product(pid: int, request: Request, user: User = Depends(requir
 
 
 @app.post("/api/product/delete")
-async def delete_product(request: Request, user: User = Depends(require_permission("manage_products"))):
+async def delete_product(request: Request, user: User = Depends(require_permission("delete_product"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     try:
@@ -3458,7 +3564,7 @@ async def delete_product(request: Request, user: User = Depends(require_permissi
 
 
 @app.post("/api/product/{pid}/activate")
-async def activate_product(pid: int, request: Request, user: User = Depends(require_permission("manage_products"))):
+async def activate_product(pid: int, request: Request, user: User = Depends(require_permission("edit_product"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     with Session(engine) as s:
@@ -3475,7 +3581,7 @@ async def activate_product(pid: int, request: Request, user: User = Depends(requ
 
 
 @app.get("/api/product/{pid}/history")
-def product_history(pid: int, user: User = Depends(require_user)):
+def product_history(pid: int, user: User = Depends(require_permission("view_product_history"))):
     can_view_cost = user.has_permission("view_purchase_cost")
     with Session(engine) as s:
         p = s.get(Product, pid)
@@ -3503,7 +3609,7 @@ def product_history(pid: int, user: User = Depends(require_user)):
 
 
 @app.get("/api/product/{pid}/stock-history")
-def product_stock_history(pid: int, user: User = Depends(require_permission("manage_products"))):
+def product_stock_history(pid: int, user: User = Depends(require_permission("view_stock_history"))):
     with Session(engine) as s:
         p = s.get(Product, pid)
         if not p:
@@ -3527,7 +3633,7 @@ def product_stock_history(pid: int, user: User = Depends(require_permission("man
 
 
 @app.post("/api/owner/near-border-settings/update")
-async def update_near_border_settings(request: Request, user: User = Depends(require_owner)):
+async def update_near_border_settings(request: Request, user: User = Depends(require_permission("manage_return_settings"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     raw = _to_int(form.get("near_border_percent"))
@@ -3548,7 +3654,7 @@ async def update_near_border_settings(request: Request, user: User = Depends(req
 
 
 @app.post("/api/owner/return-settings/update")
-async def owner_return_settings_update(request: Request, user: User = Depends(require_owner)):
+async def owner_return_settings_update(request: Request, user: User = Depends(require_permission("manage_return_settings"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     raw_percent = _to_int(form.get("return_deduction_percent"))
@@ -3570,7 +3676,7 @@ async def owner_return_settings_update(request: Request, user: User = Depends(re
 # Owner routes
 
 @app.get("/owner", response_class=HTMLResponse)
-def owner_dashboard(request: Request, user: User = Depends(require_owner)):
+def owner_dashboard(request: Request, user: User = Depends(require_permission("view_owner_dashboard"))):
     with Session(engine) as s:
         users_count = s.exec(select(func.count(User.id)).where(User.is_deleted == False)).one()  # type: ignore
         audit_count = s.exec(select(func.count(AuditLog.id))).one()
@@ -3580,7 +3686,7 @@ def owner_dashboard(request: Request, user: User = Depends(require_owner)):
 
 
 @app.get("/owner/categories", response_class=HTMLResponse)
-def owner_categories(request: Request, user: User = Depends(require_owner)):
+def owner_categories(request: Request, user: User = Depends(require_permission("manage_categories"))):
     with Session(engine) as s:
         categories = s.exec(select(Category)).all()
         categories.sort(key=lambda category: _persian_product_sort_key(category.name))
@@ -3597,7 +3703,7 @@ def owner_categories(request: Request, user: User = Depends(require_owner)):
 
 
 @app.post("/api/owner/categories/add")
-async def owner_category_add(request: Request, user: User = Depends(require_owner)):
+async def owner_category_add(request: Request, user: User = Depends(require_permission("manage_categories"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     name = str(form.get("name", "")).strip()
@@ -3622,7 +3728,7 @@ async def owner_category_add(request: Request, user: User = Depends(require_owne
 
 @app.post("/api/owner/categories/{category_id}/update")
 async def owner_category_update(category_id: int, request: Request,
-                                user: User = Depends(require_owner)):
+                                user: User = Depends(require_permission("manage_categories"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     name = str(form.get("name", "")).strip()
@@ -3652,7 +3758,7 @@ async def owner_category_update(category_id: int, request: Request,
 
 @app.post("/api/owner/categories/{category_id}/delete")
 async def owner_category_delete(category_id: int, request: Request,
-                                user: User = Depends(require_owner)):
+                                user: User = Depends(require_permission("manage_categories"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     confirmed = str(form.get("confirm_unassign", "")) == "1"
@@ -3679,21 +3785,30 @@ async def owner_category_delete(category_id: int, request: Request,
 
 
 @app.get("/owner/users", response_class=HTMLResponse)
-def owner_users(request: Request, user: User = Depends(require_owner)):
+def owner_users(request: Request, user: User = Depends(require_permission("manage_admins"))):
     with Session(engine) as s:
-        users = s.exec(
-            select(User).where(User.is_deleted == False).order_by(desc(User.created_at))
-        ).all()
-    return render(request, "owner/users.html", users=users)
+        stmt = select(User).where(User.is_deleted == False)
+        if not user.is_owner():
+            stmt = stmt.where(User.parent_user_id == user.id)
+        users = s.exec(stmt.order_by(desc(User.created_at))).all()
+    permission_summaries = {
+        account.id: [label for key, label in ((k, PERMISSION_LABELS.get(k, k)) for k in PERMISSION_KEYS)
+                     if account.has_permission(key)]
+        for account in users
+    }
+    return render(request, "owner/users.html", users=users,
+                  permission_summaries=permission_summaries)
 
 
 @app.get("/owner/users/new", response_class=HTMLResponse)
-def owner_user_new(request: Request, user: User = Depends(require_owner)):
-    return render(request, "owner/user_form.html", mode="new", u=None)
+def owner_user_new(request: Request, user: User = Depends(require_permission("manage_admins"))):
+    permission_groups = _permission_groups_for_manager(user)
+    return render(request, "owner/user_form.html", mode="new", u=None,
+                  permission_groups=permission_groups, selected_permissions=set())
 
 
 @app.post("/api/owner/users/add")
-async def owner_user_add(request: Request, user: User = Depends(require_owner)):
+async def owner_user_add(request: Request, user: User = Depends(require_permission("manage_admins"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     username = str(form.get("username", "")).strip()
@@ -3704,6 +3819,7 @@ async def owner_user_add(request: Request, user: User = Depends(require_owner)):
         raise HTTPException(400, "نام کاربری و رمز اجباری است")
     if len(password) < 4:
         raise HTTPException(400, "رمز باید حداقل ۴ کاراکتر باشد")
+    permissions = _submitted_permissions(form, user)
 
     with Session(engine) as s:
         if s.exec(select(User).where(User.username == username)).first():
@@ -3713,124 +3829,101 @@ async def owner_user_add(request: Request, user: User = Depends(require_owner)):
             password_hash=hash_password(password),
             full_name=full_name,
             role="admin",
+            parent_user_id=user.id,
             is_active=True,
-            can_quick_sale=form.get("can_quick_sale") == "on",
-            can_full_sale=form.get("can_full_sale") == "on",
-            can_search=form.get("can_search") == "on",
-            can_view_reports=form.get("can_view_reports") == "on",
-            can_view_sales=form.get("can_view_sales") == "on",
-            can_manage_columns=form.get("can_manage_columns") == "on",
-            can_manage_products=form.get("can_manage_products") == "on",
-            can_view_current_columns=form.get("can_view_current_columns") == "on",
-            can_view_purchase_cost=form.get("can_view_purchase_cost") == "on",
+            permissions_json=json.dumps(permissions, ensure_ascii=False, sort_keys=True),
         )
+        _sync_legacy_permission_columns(new_user, permissions)
         s.add(new_user)
         s.commit()
         new_id = new_user.id
 
     write_audit(engine, request, "user.create", user=user, target_type="user", target_id=new_id,
-                metadata_json=json.dumps({"username": username}, ensure_ascii=False))
+                metadata_json=json.dumps({"username": username, "parent_user_id": user.id}, ensure_ascii=False))
     return RedirectResponse("/owner/users", status_code=303)
 
 
 @app.get("/owner/users/{user_id}/edit", response_class=HTMLResponse)
-def owner_user_edit(user_id: int, request: Request, user: User = Depends(require_owner)):
+def owner_user_edit(user_id: int, request: Request, user: User = Depends(require_permission("manage_admins"))):
     with Session(engine) as s:
-        u = s.get(User, user_id)
-    if not u or u.is_deleted:
-        raise HTTPException(404, "کاربر پیدا نشد")
-    return render(request, "owner/user_form.html", mode="edit", u=u)
+        target = _managed_user_or_404(s, user, user_id)
+        selected = {key for key in PERMISSION_KEYS if target.has_permission(key)}
+        permission_groups = _permission_groups_for_manager(user)
+    return render(request, "owner/user_form.html", mode="edit", u=target,
+                  permission_groups=permission_groups, selected_permissions=selected)
 
 
 @app.post("/api/owner/users/{user_id}/update")
-async def owner_user_update(user_id: int, request: Request, user: User = Depends(require_owner)):
+async def owner_user_update(user_id: int, request: Request, user: User = Depends(require_permission("manage_admins"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
+    permissions = _submitted_permissions(form, user)
     with Session(engine) as s:
-        u = s.get(User, user_id)
-        if not u or u.is_deleted:
-            raise HTTPException(404, "کاربر پیدا نشد")
-        if u.role == "owner":
-            raise HTTPException(400, "نمی‌توان مالک را اینجا ویرایش کرد")
+        target = _managed_user_or_404(s, user, user_id)
         new_username = str(form.get("username", "")).strip()
         if not new_username:
             raise HTTPException(400, "نام کاربری نمی‌تواند خالی باشد")
         other = s.exec(select(User).where(User.username == new_username, User.id != user_id)).first()
         if other:
             raise HTTPException(400, "این نام کاربری قبلاً استفاده شده")
-        u.username = new_username
-        u.full_name = str(form.get("full_name", "")).strip() or None
-        u.can_quick_sale = form.get("can_quick_sale") == "on"
-        u.can_full_sale = form.get("can_full_sale") == "on"
-        u.can_search = form.get("can_search") == "on"
-        u.can_view_reports = form.get("can_view_reports") == "on"
-        u.can_view_sales = form.get("can_view_sales") == "on"
-        u.can_manage_columns = form.get("can_manage_columns") == "on"
-        u.can_manage_products = form.get("can_manage_products") == "on"
-        u.can_view_current_columns = form.get("can_view_current_columns") == "on"
-        u.can_view_purchase_cost = form.get("can_view_purchase_cost") == "on"
-        s.add(u)
+        target.username = new_username
+        target.full_name = str(form.get("full_name", "")).strip() or None
+        target.permissions_json = json.dumps(permissions, ensure_ascii=False, sort_keys=True)
+        _sync_legacy_permission_columns(target, permissions)
+        s.add(target)
+        _prune_descendant_permissions(s, target)
         s.commit()
-    write_audit(engine, request, "user.update", user=user, target_type="user", target_id=user_id)
+    write_audit(engine, request, "user.update", user=user, target_type="user", target_id=user_id,
+                metadata_json=json.dumps({"permissions": permissions}, ensure_ascii=False))
     return RedirectResponse("/owner/users", status_code=303)
 
 
 @app.post("/api/owner/users/{user_id}/toggle-active")
-async def owner_user_toggle(user_id: int, request: Request, user: User = Depends(require_owner)):
+async def owner_user_toggle(user_id: int, request: Request, user: User = Depends(require_permission("manage_admins"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     with Session(engine) as s:
-        u = s.get(User, user_id)
-        if not u or u.is_deleted:
-            raise HTTPException(404, "کاربر پیدا نشد")
-        if u.role == "owner":
-            raise HTTPException(400, "مالک را نمی‌توان تعلیق کرد")
-        u.is_active = not u.is_active
-        s.add(u)
-        if not u.is_active:
+        target = _managed_user_or_404(s, user, user_id)
+        target.is_active = not target.is_active
+        s.add(target)
+        if not target.is_active:
             for sess in s.exec(select(UserSession).where(UserSession.user_id == user_id)).all():
                 s.delete(sess)
+            _deactivate_descendant_tree(s, target.id)
         s.commit()
-        action = "user.activate" if u.is_active else "user.suspend"
+        action = "user.activate" if target.is_active else "user.suspend"
     write_audit(engine, request, action, user=user, target_type="user", target_id=user_id)
     return RedirectResponse("/owner/users", status_code=303)
 
 
 @app.post("/api/owner/users/{user_id}/delete")
-async def owner_user_delete(user_id: int, request: Request, user: User = Depends(require_owner)):
+async def owner_user_delete(user_id: int, request: Request, user: User = Depends(require_permission("manage_admins"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     with Session(engine) as s:
-        u = s.get(User, user_id)
-        if not u or u.is_deleted:
-            raise HTTPException(404, "کاربر پیدا نشد")
-        if u.role == "owner":
-            raise HTTPException(400, "مالک را نمی‌توان حذف کرد")
-        u.is_deleted = True
-        u.is_active = False
-        s.add(u)
+        target = _managed_user_or_404(s, user, user_id)
+        target.is_deleted = True
+        target.is_active = False
+        s.add(target)
         for sess in s.exec(select(UserSession).where(UserSession.user_id == user_id)).all():
             s.delete(sess)
+        _deactivate_descendant_tree(s, target.id)
         s.commit()
     write_audit(engine, request, "user.delete", user=user, target_type="user", target_id=user_id)
     return RedirectResponse("/owner/users", status_code=303)
 
 
 @app.post("/api/owner/users/{user_id}/reset-password")
-async def owner_user_reset_pw(user_id: int, request: Request, user: User = Depends(require_owner)):
+async def owner_user_reset_pw(user_id: int, request: Request, user: User = Depends(require_permission("manage_admins"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     new_pw = str(form.get("new_password", ""))
     if len(new_pw) < 4:
         raise HTTPException(400, "رمز باید حداقل ۴ کاراکتر باشد")
     with Session(engine) as s:
-        u = s.get(User, user_id)
-        if not u or u.is_deleted:
-            raise HTTPException(404, "کاربر پیدا نشد")
-        if u.role == "owner":
-            raise HTTPException(400, "برای تغییر رمز مالک از /me/password استفاده کنید")
-        u.password_hash = hash_password(new_pw)
-        s.add(u)
+        target = _managed_user_or_404(s, user, user_id)
+        target.password_hash = hash_password(new_pw)
+        s.add(target)
         for sess in s.exec(select(UserSession).where(UserSession.user_id == user_id)).all():
             s.delete(sess)
         s.commit()
@@ -3839,14 +3932,14 @@ async def owner_user_reset_pw(user_id: int, request: Request, user: User = Depen
 
 
 @app.get("/owner/settings", response_class=HTMLResponse)
-def owner_settings(request: Request, user: User = Depends(require_owner)):
+def owner_settings(request: Request, user: User = Depends(require_permission("manage_store_settings"))):
     with Session(engine) as s:
         settings = s.exec(select(StoreSettings)).first()
     return render(request, "owner/settings.html", settings=settings)
 
 
 @app.post("/api/owner/settings/update")
-async def owner_settings_update(request: Request, user: User = Depends(require_owner)):
+async def owner_settings_update(request: Request, user: User = Depends(require_permission("manage_store_settings"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     name = str(form.get("name", "")).strip()
@@ -3873,7 +3966,7 @@ async def owner_settings_update(request: Request, user: User = Depends(require_o
 
 
 @app.get("/owner/audit", response_class=HTMLResponse)
-def owner_audit(request: Request, user: User = Depends(require_owner),
+def owner_audit(request: Request, user: User = Depends(require_permission("view_audit")),
                 q: str = "", action: str = "", offset: int = 0):
     PAGE_SIZE = 100
     with Session(engine) as s:
@@ -3893,7 +3986,7 @@ def owner_audit(request: Request, user: User = Depends(require_owner),
 
 
 @app.get("/owner/deleted-sales", response_class=HTMLResponse)
-def owner_deleted_sales(request: Request, user: User = Depends(require_owner)):
+def owner_deleted_sales(request: Request, user: User = Depends(require_any_permission("view_deleted_sales", "restore_deleted_sales"))):
     with Session(engine) as s:
         rows = s.exec(select(DeletedSale).order_by(desc(DeletedSale.deleted_at))).all()
         enriched = []
@@ -3914,7 +4007,7 @@ def owner_deleted_sales(request: Request, user: User = Depends(require_owner)):
 
 
 @app.post("/api/owner/deleted-sales/{did}/restore")
-async def owner_restore_sale(did: int, request: Request, user: User = Depends(require_owner)):
+async def owner_restore_sale(did: int, request: Request, user: User = Depends(require_permission("restore_deleted_sales"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     with Session(engine) as s:
@@ -4022,18 +4115,18 @@ async def owner_restore_sale(did: int, request: Request, user: User = Depends(re
 # Backup
 
 @app.get("/backup", response_class=HTMLResponse)
-def backup_page(request: Request, user: User = Depends(require_owner)):
+def backup_page(request: Request, user: User = Depends(require_permission("manage_backup"))):
     return render(request, "backup.html")
 
 
 @app.get("/api/backup/download")
-def download_backup(request: Request, user: User = Depends(require_owner)):
+def download_backup(request: Request, user: User = Depends(require_permission("manage_backup"))):
     write_audit(engine, request, "backup.download", user=user)
     return FileResponse(str(DATABASE_PATH), filename="backup.db")
 
 
 @app.post("/api/backup/restore")
-async def restore_backup(request: Request, user: User = Depends(require_owner)):
+async def restore_backup(request: Request, user: User = Depends(require_permission("manage_backup"))):
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     file = form["file"]
@@ -4062,6 +4155,7 @@ async def restore_backup(request: Request, user: User = Depends(require_owner)):
     os.replace(tmp, DATABASE_PATH)
     engine.dispose()
     SQLModel.metadata.create_all(engine)
+    _migrate_legacy_schema()
 
     resp = RedirectResponse("/login", status_code=303)
     resp.delete_cookie(SESSION_COOKIE)

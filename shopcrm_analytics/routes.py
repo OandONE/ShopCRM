@@ -27,7 +27,7 @@ def _json_response(payload: dict, *, download: bool = False) -> Response:
 
 def build_analytics_router(*, engine, render, require_permission, verify_csrf_header):
     router = APIRouter()
-    reports_permission = require_permission("view_reports")
+    reports_permission = require_permission("view_analytics")
 
     @router.get("/analytics", response_class=HTMLResponse)
     def analytics_page(request: Request, user: User = Depends(reports_permission)):

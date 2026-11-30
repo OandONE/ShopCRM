@@ -10,11 +10,11 @@
     </small>
   </div>
   <div class="d-flex gap-2 flex-wrap">
-    <a href="/invoice/{{ data.id }}" target="_blank" class="btn btn-primary"><i class="bi bi-printer"></i> پرینت فاکتور</a>
-    <a href="/sales" class="btn btn-outline-secondary"><i class="bi bi-arrow-right"></i> بازگشت</a>
-    {% if data.wallet_paid > 0 and not current_user.is_owner() %}
+    {% if current_user.has_permission("view_invoice") %}<a href="/invoice/{{ data.id }}" target="_blank" class="btn btn-primary"><i class="bi bi-printer"></i> پرینت فاکتور</a>{% endif %}
+    {% if current_user.has_permission("view_sales") %}<a href="/sales" class="btn btn-outline-secondary"><i class="bi bi-arrow-right"></i> بازگشت</a>{% elif current_user.has_permission("view_returns") %}<a href="/returns" class="btn btn-outline-secondary"><i class="bi bi-arrow-right"></i> بازگشت</a>{% endif %}
+    {% if current_user.has_permission("delete_sale") and data.wallet_paid > 0 and not current_user.is_owner() %}
       <span class="small text-body-secondary">حذف فاکتور دارای پرداخت کیف پول فقط با تصمیم مالک انجام می‌شود.</span>
-    {% else %}
+    {% elif current_user.has_permission("delete_sale") %}
       <form method="POST" action="/api/sale/delete" onsubmit="return confirm('این فاکتور و تمام اقلامش حذف و بایگانی شود؟')">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="sale_id" value="{{ data.id }}">
@@ -29,7 +29,7 @@
 
 <div class="card shadow-sm mb-3">
   <div class="card-body row g-3">
-    <div class="col-md-4"><small class="text-body-secondary">مشتری</small><div class="fw-semibold">{% if data.customer %}<a href="/customers/{{ data.customer.id }}">{{ data.customer.full_name }}</a>{% else %}بدون مشتری متصل{% endif %}</div></div>
+    <div class="col-md-4"><small class="text-body-secondary">مشتری</small><div class="fw-semibold">{% if data.customer %}{% if current_user.has_permission("view_customers") %}<a href="/customers/{{ data.customer.id }}">{{ data.customer.full_name }}</a>{% else %}{{ data.customer.full_name }}{% endif %}{% else %}بدون مشتری متصل{% endif %}</div></div>
     <div class="col-md-4"><small class="text-body-secondary">پرداخت نقدی</small><div class="fw-semibold">{% if data.cash_paid is not none %}{{ '{:,}'.format(data.cash_paid or 0) }} تومان{% else %}در سوابق ثبت نشده{% endif %}</div></div>
     <div class="col-md-4"><small class="text-body-secondary">پرداخت از کیف پول</small><div class="fw-semibold">{{ '{:,}'.format(data.wallet_paid) }} تومان</div></div>
   </div>

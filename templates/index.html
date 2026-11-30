@@ -27,7 +27,7 @@
 </div>
 {% endif %}
 
-{% if (low_stock_count and low_stock_count > 0) or (custom_alert_count and custom_alert_count > 0) %}
+{% if current_user.has_permission('view_low_stock') and ((low_stock_count and low_stock_count > 0) or (custom_alert_count and custom_alert_count > 0)) %}
 <div class="alert alert-warning d-flex align-items-start mb-4">
   <i class="bi bi-exclamation-triangle fs-4 me-3"></i>
   <div class="flex-grow-1">
@@ -80,7 +80,7 @@
     </div>
   {% endfor %}
 
-  {% set admin_allowed = current_user.has_permission('manage_columns') or current_user.has_permission('manage_products') or current_user.has_permission('view_current_columns') %}
+  {% set admin_allowed = current_user.has_permission('view_products') or current_user.has_permission('create_product') or current_user.has_permission('edit_product') or current_user.has_permission('delete_product') or current_user.has_permission('view_current_columns') or current_user.has_permission('add_column') or current_user.has_permission('delete_column') or current_user.has_permission('view_product_history') or current_user.has_permission('view_stock_history') or current_user.has_permission('manage_return_settings') %}
   <div class="col-12 col-md-6 col-lg-4">
     <a href="{{ admin_card[0] if admin_allowed else '#' }}" class="text-decoration-none">
       <div class="card h-100 shadow-sm border-0 {% if admin_allowed %}card-hover{% else %}card-disabled{% endif %}">
@@ -95,7 +95,7 @@
     </a>
   </div>
 
-  {% if current_user.is_owner() %}
+  {% if current_user.has_permission('view_owner_dashboard') %}
   <div class="col-12 col-md-6 col-lg-4">
     <a href="/owner" class="text-decoration-none">
       <div class="card h-100 shadow-sm border-0 card-hover">
@@ -104,11 +104,13 @@
             <i class="bi bi-shield-lock fs-3 text-danger me-2"></i>
             <h5 class="card-title mb-0 text-body">پنل مالک</h5>
           </div>
-          <p class="card-text text-body-secondary small mb-0">کاربران، تنظیمات، لاگ‌ها</p>
+          <p class="card-text text-body-secondary small mb-0">امکانات مدیریتی مجاز</p>
         </div>
       </div>
     </a>
   </div>
+  {% endif %}
+  {% if current_user.has_permission('manage_backup') %}
   <div class="col-12 col-md-6 col-lg-4">
     <a href="/backup" class="text-decoration-none">
       <div class="card h-100 shadow-sm border-0 card-hover">

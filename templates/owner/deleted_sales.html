@@ -21,7 +21,7 @@
             <th>شماره فروش اصلی</th>
             <th>تاریخ اصلی</th>
             <th>تاریخ حذف</th>
-            <th class="text-center">بازیابی</th>
+            {% if current_user.has_permission("restore_deleted_sales") %}<th class="text-center">بازیابی</th>{% endif %}
           </tr>
         </thead>
         <tbody>
@@ -31,7 +31,7 @@
             <td><span class="badge text-bg-secondary">#{{ d.original_sale_id }}</span></td>
             <td class="small" {% if d.original_created_at %}data-timestamp="{{ d.original_created_at }}"{% endif %}></td>
             <td class="small" data-timestamp="{{ d.deleted_at.isoformat() }}"></td>
-            <td class="text-center">
+            {% if current_user.has_permission("restore_deleted_sales") %}<td class="text-center">
               <form method="POST" action="/api/owner/deleted-sales/{{ d.id }}/restore" class="d-inline"
                     onsubmit="return confirm('این فروش بازگردانی شود؟')">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -39,10 +39,10 @@
                   <i class="bi bi-arrow-counterclockwise"></i> بازیابی
                 </button>
               </form>
-            </td>
+            </td>{% endif %}
           </tr>
           {% else %}
-          <tr><td colspan="5" class="text-center text-body-secondary py-4">هیچ فروشی حذف نشده</td></tr>
+          <tr><td colspan="{{ 5 if current_user.has_permission("restore_deleted_sales") else 4 }}" class="text-center text-body-secondary py-4">هیچ فروشی حذف نشده</td></tr>
           {% endfor %}
         </tbody>
       </table>

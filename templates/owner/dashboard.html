@@ -11,15 +11,17 @@
 
 <div class="row g-3">
   {% set items = [
-    ("/owner/categories",     "tags",           "warning", "دسته‌بندی کالاها",       "ایجاد، ویرایش و حذف دسته‌بندی‌های محصولات"),
-    ("/owner/users",          "people",         "primary", "مدیریت ادمین‌ها",         "افزودن، ویرایش، تعلیق و حذف"),
-    ("/owner/audit",          "journal-text",   "info",    "لاگ فعالیت‌ها",           "پیگیری همه‌ی عملیات انجام‌شده"),
-    ("/owner/deleted-sales",  "trash",          "warning", "فروش‌های حذف‌شده",       "مشاهده و بازیابی فروش‌های حذف‌شده"),
-    ("/owner/settings",       "shop",           "success", "تنظیمات فروشگاه",       "نام، آدرس، تلفن و واحد پول"),
-    ("/backup",               "hdd",            "danger",  "بک‌آپ",                 "دانلود و بازیابی دیتابیس"),
-  ] %}
-  {% for href, icon, color, title, sub in items %}
+    ("/owner/categories",     "tags",           "warning", "دسته‌بندی کالاها",       "ایجاد، ویرایش و حذف دسته‌بندی‌های محصولات", "manage_categories"),
+    ("/owner/users",          "people",         "primary", "مدیریت ادمین‌ها",         "افزودن، ویرایش، تعلیق و حذف", "manage_admins"),
+    ("/owner/audit",          "journal-text",   "info",    "لاگ فعالیت‌ها",           "پیگیری همه‌ی عملیات انجام‌شده", "view_audit"),
+    ("/owner/deleted-sales",  "trash",          "warning", "فروش‌های حذف‌شده",       "مشاهده و بازیابی فروش‌های حذف‌شده", "view_deleted_sales"),
+    ("/owner/settings",       "shop",           "success", "تنظیمات فروشگاه",       "نام، آدرس، تلفن و واحد پول", "manage_store_settings"),
+    ("/backup",               "hdd",            "danger",  "بک‌آپ",                 "دانلود و بازیابی دیتابیس", "manage_backup"),
+] %}
+{% for href, icon, color, title, sub, perm in items %}
+  {% if current_user.has_permission(perm) or (href == "/owner/deleted-sales" and current_user.has_permission("restore_deleted_sales")) %}
   <div class="col-12 col-md-6 col-lg-4"><a href="{{ href }}" class="text-decoration-none"><div class="card h-100 shadow-sm border-0 card-hover"><div class="card-body"><div class="d-flex align-items-center mb-2"><i class="bi bi-{{ icon }} fs-3 text-{{ color }} me-2"></i><h5 class="card-title mb-0 text-body">{{ title }}</h5></div><p class="card-text text-body-secondary small mb-0">{{ sub }}</p></div></div></a></div>
-  {% endfor %}
+  {% endif %}
+{% endfor %}
 </div>
 {% endblock %}
