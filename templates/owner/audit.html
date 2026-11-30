@@ -18,7 +18,7 @@
         <select class="form-select" name="action">
           <option value="">— همه —</option>
           {% for a in actions %}
-          <option value="{{ a }}" {% if a == action %}selected{% endif %}>{{ a }}</option>
+          <option value="{{ a }}" title="شناسه فنی: {{ a }}" {% if a == action %}selected{% endif %}>{{ action_labels.get(a, 'سایر عملیات ثبت‌شده') }}</option>
           {% endfor %}
         </select>
       </div>
@@ -48,10 +48,10 @@
           <tr>
             <td class="text-nowrap small" data-timestamp="{{ log.created_at.isoformat() }}"></td>
             <td><code>{{ log.username_snapshot }}</code></td>
-            <td><span class="badge text-bg-secondary">{{ log.action }}</span></td>
+            <td><span class="badge text-bg-secondary" title="شناسه فنی: {{ log.action }}">{{ log_action_labels.get(log.id, 'سایر عملیات ثبت‌شده') }}</span></td>
             <td>
               {% if log.target_type %}
-                <small>{{ log.target_type }}{% if log.target_id %} #{{ log.target_id }}{% endif %}</small>
+                <small>{{ log_target_labels.get(log.id, 'مورد مرتبط') }}{% if log.target_id %} #{{ log.target_id }}{% endif %}</small>
               {% else %}
                 <small class="text-muted">—</small>
               {% endif %}

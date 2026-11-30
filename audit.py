@@ -73,3 +73,77 @@ def write_audit(
         
         import traceback
         traceback.print_exc()
+
+
+# Human-readable labels for the activity log. Keep the stored action keys stable
+# for filtering and backward compatibility; only their presentation is localized
+AUDIT_ACTION_LABELS = {
+    "user.login": "ورود موفق",
+    "user.login_failed": "تلاش ناموفق برای ورود",
+    "user.logout": "خروج از حساب",
+    "user.password_change": "تغییر رمز عبور",
+    "user.create": "ایجاد ادمین",
+    "user.update": "ویرایش ادمین و دسترسی‌ها",
+    "user.activate": "فعال‌سازی ادمین",
+    "user.suspend": "تعلیق ادمین",
+    "user.delete": "حذف ادمین",
+    "customer.create": "ثبت مشتری",
+    "customer.update": "ویرایش اطلاعات مشتری",
+    "wallet.topup": "شارژ کیف پول مشتری",
+    "wallet.return_approved": "تعیین تکلیف و تأیید بازپرداخت",
+    "sale.create_invoice": "ثبت فاکتور فروش",
+    "sale.edit_invoice": "ویرایش فاکتور فروش",
+    "sale.datetime_edited": "ویرایش تاریخ و ساعت فاکتور",
+    "sale.discount_given": "اعمال تخفیف روی فاکتور",
+    "sale.delete": "حذف فاکتور فروش",
+    "sale.return": "ثبت مرجوعی فروش",
+    "sale.restore": "بازیابی فروش حذف‌شده",
+    "product.create": "افزودن محصول",
+    "product.update": "ویرایش محصول",
+    "product.archive": "بایگانی محصول",
+    "product.activate": "فعال‌سازی محصول",
+    "product.ignore_low_stock": "نادیده‌گرفتن هشدار کمبود موجودی",
+    "product.bulk_price_update": "تغییر گروهی قیمت محصولات",
+    "product.bulk_price_update.rollback": "بازگردانی تغییر گروهی قیمت",
+    "custom_alert.create": "ایجاد هشدار سفارشی موجودی",
+    "custom_alert.delete": "حذف هشدار سفارشی موجودی",
+    "column.create": "افزودن ستون سفارشی",
+    "column.delete": "حذف ستون سفارشی",
+    "category.create": "ایجاد دسته‌بندی محصول",
+    "category.update": "ویرایش دسته‌بندی محصول",
+    "category.delete": "حذف دسته‌بندی محصول",
+    "settings.update": "ذخیره تنظیمات فروشگاه",
+    "settings.near_border.update": "تغییر درصد مرز قیمت",
+    "settings.return_deduction.update": "تغییر درصد کسر مرجوعی",
+    "backup.download": "دانلود نسخه پشتیبان",
+    "backup.restore": "بازیابی نسخه پشتیبان",
+}
+
+AUDIT_TARGET_LABELS = {
+    "user": "ادمین",
+    "customer": "مشتری",
+    "sale": "فروش / فاکتور",
+    "sale_return": "مرجوعی",
+    "product": "محصول",
+    "column": "ستون سفارشی",
+    "bulk_price_update": "عملیات تغییر گروهی قیمت",
+    "custom_alert": "هشدار موجودی",
+    "category": "دسته‌بندی محصول",
+}
+
+
+def audit_action_label(action: str) -> str:
+    """Return a Persian display label without changing the stored action key"""
+    if action in AUDIT_ACTION_LABELS:
+        return AUDIT_ACTION_LABELS[action]
+    # Some old/imported databases may contain one-character action codes
+    # Their original meaning is not recoverable from the code alone
+    if len(action or "") == 1 and (action or "").isalpha():
+        return "عملیات قدیمی (معنای نامشخص)"
+    return "سایر عملیات ثبت‌شده"
+
+
+def audit_target_label(target_type: str | None) -> str:
+    if not target_type:
+        return "—"
+    return AUDIT_TARGET_LABELS.get(target_type, "مورد مرتبط")

@@ -9,16 +9,22 @@
         {{ 'افزودن ادمین جدید' if mode == 'new' else 'ویرایش ادمین' }}
       </div>
       <div class="card-body">
+        {% if form_error %}
+        <div class="alert alert-danger d-flex align-items-start gap-2" role="alert" aria-live="assertive">
+          <i class="bi bi-exclamation-triangle-fill mt-1"></i>
+          <div>{{ form_error }}</div>
+        </div>
+        {% endif %}
         <form method="POST" action="{{ '/api/owner/users/add' if mode == 'new' else '/api/owner/users/' ~ u.id ~ '/update' }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <div class="row g-3">
             <div class="col-md-6">
               <label class="form-label">نام کاربری <span class="text-danger">*</span></label>
-              <input type="text" class="form-control" name="username" required value="{{ u.username if u else '' }}" autocomplete="off">
+              <input type="text" class="form-control" name="username" required value="{{ form_values.get('username', u.username if u else '') }}" autocomplete="off" autofocus>
             </div>
             <div class="col-md-6">
               <label class="form-label">نام کامل (اختیاری)</label>
-              <input type="text" class="form-control" name="full_name" value="{{ u.full_name if u and u.full_name else '' }}">
+              <input type="text" class="form-control" name="full_name" value="{{ form_values.get('full_name', u.full_name if u and u.full_name else '') }}">
             </div>
             {% if mode == 'new' %}
             <div class="col-md-6">

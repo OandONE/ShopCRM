@@ -77,3 +77,12 @@ body {
 #product-search-input {
   min-width: 0;
 }
+
+
+/* Permission labels remain readable in both light and dark themes */
+.permission-chip {
+  color: var(--bs-emphasis-color);
+  background-color: var(--bs-tertiary-bg);
+  border: 1px solid var(--bs-border-color);
+  font-weight: 500;
+}

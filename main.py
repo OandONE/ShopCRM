@@ -5,6 +5,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import SQLModel, Session, create_engine, select, func
 from sqlalchemy import Float, cast, desc, update as sa_update, and_, or_, exists
+from sqlalchemy.exc import IntegrityError
 from permissions import PERMISSION_GROUPS, PERMISSION_KEYS, PERMISSION_LABELS
 from models import (
     User, UserSession, StoreSettings, AuditLog,
@@ -16,7 +17,7 @@ from models import (
 )
 from shopcrm_analytics import build_analytics_router
 from rate_limit import RateLimiter
-from audit import write_audit
+from audit import write_audit, audit_action_label, audit_target_label
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -3791,20 +3792,42 @@ def owner_users(request: Request, user: User = Depends(require_permission("manag
         if not user.is_owner():
             stmt = stmt.where(User.parent_user_id == user.id)
         users = s.exec(stmt.order_by(desc(User.created_at))).all()
+        parent_ids = {account.parent_user_id for account in users if account.parent_user_id}
+        parent_users = (
+            s.exec(select(User).where(User.id.in_(parent_ids))).all()
+            if parent_ids else []
+        )
+    parent_by_id = {parent.id: parent for parent in parent_users}
+    parent_labels = {}
+    for account in users:
+        if account.role == "owner":
+            parent_labels[account.id] = "حساب اصلی (مالک)"
+        elif account.parent_user_id:
+            parent = parent_by_id.get(account.parent_user_id)
+            if parent:
+                display_name = parent.full_name or parent.username
+                parent_labels[account.id] = f"{display_name} (@{parent.username})"
+            else:
+                parent_labels[account.id] = f"والد حذف‌شده (شناسه {account.parent_user_id})"
+        else:
+            parent_labels[account.id] = "بدون والد مشخص"
+
     permission_summaries = {
         account.id: [label for key, label in ((k, PERMISSION_LABELS.get(k, k)) for k in PERMISSION_KEYS)
                      if account.has_permission(key)]
         for account in users
     }
     return render(request, "owner/users.html", users=users,
-                  permission_summaries=permission_summaries)
+                  permission_summaries=permission_summaries,
+                  parent_labels=parent_labels)
 
 
 @app.get("/owner/users/new", response_class=HTMLResponse)
 def owner_user_new(request: Request, user: User = Depends(require_permission("manage_admins"))):
     permission_groups = _permission_groups_for_manager(user)
     return render(request, "owner/user_form.html", mode="new", u=None,
-                  permission_groups=permission_groups, selected_permissions=set())
+                  permission_groups=permission_groups, selected_permissions=set(),
+                  form_values={}, form_error="")
 
 
 @app.post("/api/owner/users/add")
@@ -3813,21 +3836,34 @@ async def owner_user_add(request: Request, user: User = Depends(require_permissi
     verify_csrf(request, str(form.get("csrf_token", "")))
     username = str(form.get("username", "")).strip()
     password = str(form.get("password", ""))
-    full_name = str(form.get("full_name", "")).strip() or None
+    full_name = str(form.get("full_name", "")).strip()
+    permissions = _submitted_permissions(form, user)
+    selected_permissions = {key for key, enabled in permissions.items() if enabled}
+    permission_groups = _permission_groups_for_manager(user)
+    form_values = {"username": username, "full_name": full_name}
+
+    def show_form_error(message: str):
+        # Re-render the form instead of exposing a raw JSON/API error page.
+        # Passwords are intentionally never sent back to the browser
+        return render(
+            request, "owner/user_form.html", mode="new", u=None,
+            permission_groups=permission_groups,
+            selected_permissions=selected_permissions,
+            form_values=form_values, form_error=message,
+        )
 
     if not username or not password:
-        raise HTTPException(400, "نام کاربری و رمز اجباری است")
+        return show_form_error("لطفاً نام کاربری و رمز عبور را وارد کنید.")
     if len(password) < 4:
-        raise HTTPException(400, "رمز باید حداقل ۴ کاراکتر باشد")
-    permissions = _submitted_permissions(form, user)
+        return show_form_error("رمز عبور باید حداقل ۴ کاراکتر باشد.")
 
     with Session(engine) as s:
         if s.exec(select(User).where(User.username == username)).first():
-            raise HTTPException(400, "این نام کاربری قبلاً استفاده شده")
+            return show_form_error("این نام کاربری قبلاً ثبت شده است. لطفاً نام کاربری دیگری انتخاب کنید.")
         new_user = User(
             username=username,
             password_hash=hash_password(password),
-            full_name=full_name,
+            full_name=full_name or None,
             role="admin",
             parent_user_id=user.id,
             is_active=True,
@@ -3835,7 +3871,11 @@ async def owner_user_add(request: Request, user: User = Depends(require_permissi
         )
         _sync_legacy_permission_columns(new_user, permissions)
         s.add(new_user)
-        s.commit()
+        try:
+            s.commit()
+        except IntegrityError:
+            s.rollback()
+            return show_form_error("این نام کاربری قبلاً ثبت شده است. لطفاً نام کاربری دیگری انتخاب کنید.")
         new_id = new_user.id
 
     write_audit(engine, request, "user.create", user=user, target_type="user", target_id=new_id,
@@ -3850,7 +3890,8 @@ def owner_user_edit(user_id: int, request: Request, user: User = Depends(require
         selected = {key for key in PERMISSION_KEYS if target.has_permission(key)}
         permission_groups = _permission_groups_for_manager(user)
     return render(request, "owner/user_form.html", mode="edit", u=target,
-                  permission_groups=permission_groups, selected_permissions=selected)
+                  permission_groups=permission_groups, selected_permissions=selected,
+                  form_values={}, form_error="")
 
 
 @app.post("/api/owner/users/{user_id}/update")
@@ -3858,16 +3899,33 @@ async def owner_user_update(user_id: int, request: Request, user: User = Depends
     form = await request.form()
     verify_csrf(request, str(form.get("csrf_token", "")))
     permissions = _submitted_permissions(form, user)
+    selected_permissions = {key for key, enabled in permissions.items() if enabled}
+    permission_groups = _permission_groups_for_manager(user)
+    new_username = str(form.get("username", "")).strip()
+    full_name = str(form.get("full_name", "")).strip()
+    form_values = {"username": new_username, "full_name": full_name}
+
     with Session(engine) as s:
         target = _managed_user_or_404(s, user, user_id)
-        new_username = str(form.get("username", "")).strip()
         if not new_username:
-            raise HTTPException(400, "نام کاربری نمی‌تواند خالی باشد")
+            return render(
+                request, "owner/user_form.html", mode="edit", u=target,
+                permission_groups=permission_groups,
+                selected_permissions=selected_permissions,
+                form_values=form_values,
+                form_error="نام کاربری نمی‌تواند خالی باشد.",
+            )
         other = s.exec(select(User).where(User.username == new_username, User.id != user_id)).first()
         if other:
-            raise HTTPException(400, "این نام کاربری قبلاً استفاده شده")
+            return render(
+                request, "owner/user_form.html", mode="edit", u=target,
+                permission_groups=permission_groups,
+                selected_permissions=selected_permissions,
+                form_values=form_values,
+                form_error="این نام کاربری قبلاً ثبت شده است. لطفاً نام کاربری دیگری انتخاب کنید.",
+            )
         target.username = new_username
-        target.full_name = str(form.get("full_name", "")).strip() or None
+        target.full_name = full_name or None
         target.permissions_json = json.dumps(permissions, ensure_ascii=False, sort_keys=True)
         _sync_legacy_permission_columns(target, permissions)
         s.add(target)
@@ -3980,9 +4038,15 @@ def owner_audit(request: Request, user: User = Depends(require_permission("view_
         actions = [r[0] for r in s.exec(
             select(AuditLog.action).distinct().order_by(AuditLog.action)
         ).all()]
+    action_labels = {item: audit_action_label(item) for item in actions}
+    log_action_labels = {log.id: audit_action_label(log.action) for log in logs}
+    log_target_labels = {log.id: audit_target_label(log.target_type) for log in logs}
     return render(request, "owner/audit.html",
                   logs=logs, total=total, offset=offset, page_size=PAGE_SIZE,
-                  q=q, action=action, actions=actions)
+                  q=q, action=action, actions=actions,
+                  action_labels=action_labels,
+                  log_action_labels=log_action_labels,
+                  log_target_labels=log_target_labels)
 
 
 @app.get("/owner/deleted-sales", response_class=HTMLResponse)
