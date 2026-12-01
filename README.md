@@ -84,113 +84,27 @@ ShopCRM در مرحله **Beta** قرار دارد. قابلیت‌های اصل
 
 ---
 
-## 🖼️ اسکرین‌شات‌ها
+## 🖼️ پیش‌نمایش
 
-> تصاویر زیر در پوشه `screenshots/` قرار می‌گیرند. اگر تصویری در نسخه فعلی موجود نباشد، کافی است فایل متناظر را به همان مسیر اضافه کنید.
+چند تصویر منتخب از محیط ShopCRM:
 
-### داشبورد
-صفحه اصلی و دسترسی سریع به بخش‌های مختلف برنامه.
+### داشبورد و هشدار موجودی
 
-![Dashboard](screenshots/dashboard.png)
+![Dashboard](screenshots/dashboard-low-stock.png)
 
-### مدیریت فاکتور ها
-مشاهده فاکتورها، فیلتر فروش‌ها و دسترسی به جزئیات هر فاکتور.
+### مدیریت فروش
 
 ![Sales](screenshots/sales.png)
 
-### فروش سریع
-ثبت سریع فاکتور با حداقل اطلاعات موردنیاز.
-
-![Quick Sale](screenshots/quick-1.png)
-![Quick Sale Details](screenshots/quick-2.png)
-
-### فروش کامل
-ثبت فاکتور با جزئیات کامل و امکان افزودن چند کالا.
-
-![Full Sale](screenshots/full-1.png)
-![Full Sale Details](screenshots/full-2.png)
-
-### جستجو کالا
-جستجوی سریع محصولات همراه با نمایش قیمت و موجودی.
-
-![Product Search](screenshots/simple-search.png)
-
-### جستجوی پیشرفته
-جستجوی ترکیبی و پیشرفته روی فاکتورها و اقلام با فیلترهای AND / OR / NOT.
-
-![Full Search](screenshots/full-search.png)
-
-### گزارش
-گزارش‌ها و نمودارهای آماری فروش.
-
-![Reports](screenshots/reports.png)
-
-### مرجوعی
-مدیریت مرجوعی فاکتورها و ثبت مرجوعی کالا.
-
-![Returns](screenshots/returns.png)
-![Return Details](screenshots/return.png)
-
-### کیف پول و مرجوعی
-مدیریت کیف پول مشتریان و ارتباط آن با مرجوعی‌ها.
-
-![Wallet Returns](screenshots/wallet-returns.png)
-
-### مشتریان
-مدیریت مشتریان، مشاهده جزئیات و کیف پول.
-
-![Customers](screenshots/customers.png)
-
-### دسته‌بندی کالا
-مدیریت دسته‌بندی محصولات و اختصاص کالاها به دسته‌ها.
-
-![Categories](screenshots/categories.png)
-
-### پنل مدیریت
-مدیریت محصولات، ستون‌های سفارشی و تنظیمات برنامه.
-
-![Management](screenshots/manager-1.png)
-![Management](screenshots/manager-2.png)
-![Management](screenshots/manager-3.png)
-
-### مدیریت ادمین‌ها
-مشاهده و مدیریت کاربران ادمین.
-
-![Admins](screenshots/admins.png)
-
-### ایجاد ادمین جدید
-فرم ایجاد کاربر ادمین جدید با تنظیم دسترسی‌ها.
-
-![Create Admin](screenshots/create-admin.png)
-
-## پنل آنالیز
+### تحلیل و گزارش‌ها
 
 ![Analytics](screenshots/analytics.png)
 
-### پنل مالک
-مدیریت کاربران، دسترسی‌ها و تنظیمات مالک.
+### ورود کالا به انبار
 
-![Owner Panel](screenshots/owner-panel.png)
+![Stock Entries](screenshots/stock-entries.png)
 
-### تنظیمات فروشگاه
-تنظیم نام فروشگاه، اطلاعات تماس، واحد پول و سایر تنظیمات.
-
-![Shop Settings](screenshots/shop-settings.png)
-
-### لاگ فعالیت‌ها
-مشاهده لاگ کامل عملیات انجام‌شده در سیستم.
-
-![Logs](screenshots/logs.png)
-
-### بک‌آپ و بازیابی
-دانلود و بازیابی دیتابیس (فقط برای Owner).
-
-![Backup Restore](screenshots/backup-restore.png)
-
-### میانبرهای صفحه‌کلید
-نمایش میانبرهای قراردادی برای کار سریع‌تر بدون ماوس.
-
-![Shortcuts](screenshots/shortcuts.png)
+برای مشاهده تمام تصاویر بخش‌های مختلف برنامه، به [گالری کامل اسکرین‌شات‌ها](SCREENSHOTS.md) مراجعه کنید.
 
 ---
 
@@ -579,6 +493,7 @@ python -m app.scripts.reset_owner owner رمزجدید
 - [x] کمبود موجودی + هشدار در داشبورد + لیست خرید سفارشی
 - [x] ویرایش دلخواه در پارامتر های فاکتور مانند قیمت ها و اطلاعات مشتری
 - [x] خروجی Excel و سازگاری بهتر با LibreOffice (XLSX)
+- [x] تفکیک منطق برنامه به ماژول‌های مستقل (routes / analytics)
 
 ### 🔜 در دست اقدام
 - [ ] گزارش فروش تفکیک‌شده بر اساس ادمین
@@ -586,7 +501,6 @@ python -m app.scripts.reset_owner owner رمزجدید
 
 ### 💡 ایده‌های آینده
 - [ ] مجموعه تست خودکار با `pytest` برای فروش، مرجوعی و گردش موجودی
-- [ ] تفکیک تدریجی منطق برنامه به ماژول‌های مستقل (routes / services)
 - [ ] راهنمای استقرار امن با HTTPS و تنظیمات production
 - [ ] PWA برای تجربه بهتر روی موبایل
 - [ ] گزارش سود و حاشیه سود با اتکا به تاریخچه قیمت خرید
