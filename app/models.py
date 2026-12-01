@@ -4,7 +4,7 @@ from pydantic import NaiveDatetime
 from typing import Optional
 from datetime import datetime, timezone
 import json
-from permissions import LEGACY_FALLBACKS
+from .permissions import LEGACY_FALLBACKS
 
 
 def utcnow_naive() -> datetime:
@@ -285,7 +285,7 @@ class Customer(SQLModel, table=True):
 
 
 class WalletTransaction(SQLModel, table=True):
-    """Append-only wallet ledger. Positive amounts credit the wallet; negative amounts debit it."""
+    """Append-only wallet ledger. Positive amounts credit the wallet; negative amounts debit it"""
     id: int = Field(default=None, primary_key=True)
     customer_id: int = Field(foreign_key="customer.id", index=True)
     amount: int

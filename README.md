@@ -213,13 +213,15 @@ source .venv/bin/activate       # Linux/Mac
 pip install -r requirements.txt
 ```
 
+تنظیمات محلی در `app/data/config.json` نگه‌داری می‌شود و نمونهٔ آن در `app/data/config.example.json` قرار دارد. مسیرهای نسبی تنظیمات نسبت به پوشهٔ `app/` محاسبه می‌شوند؛ دیتابیس پیش‌فرض نیز `app/data/database.db` است.
+
 ### اجرا
 
 ```bash
-python main.py
+python -m app
 ```
 
-سپس مرورگر را باز کنید: **http://127.0.0.1:8000**
+سپس مرورگر را باز کنید: **http://127.0.0.1:8080** (مگر اینکه پورت دیگری در تنظیمات تعیین شده باشد)
 
 > اجرای برنامه در حالت توسعه معمولاً روی loopback انجام می‌شود. برای دسترسی از شبکه یا اینترنت، تنظیمات میزبان، فایروال، HTTPS و سیاست‌های امنیتی را آگاهانه پیکربندی کنید؛ برنامه را با تنظیمات توسعه مستقیماً در اینترنت منتشر نکنید.
 
@@ -288,14 +290,14 @@ python main.py
 Jinja2 Templates + JavaScript + Bootstrap
    │
    ▼
-FastAPI (main.py)
+FastAPI (app/main.py)
    ├── احراز هویت و مجوزها (permissions.py)
    ├── منطق و مدل‌های داده (models.py)
    ├── ثبت رویدادها (audit.py)
    └── تحلیل پیشرفته (shopcrm_analytics/)
    │
    ▼
-SQLite (database.db)
+SQLite (app/data/database.db)
 ```
 
 فایل‌های رابط کاربری و وابستگی‌های فرانت‌اند در پروژه نگه‌داری می‌شوند و فایل‌های `static/vendor/` به CDN وابسته نیستند؛ بنابراین برای بارگذاری کتابخانه‌های رابط کاربری در زمان اجرا به اینترنت نیاز نیست.
@@ -306,74 +308,44 @@ SQLite (database.db)
 
 ساختار زیر نمای کلی فایل‌ها و پوشه‌های اصلی برنامه است؛ فایل‌های پایگاه داده و تنظیمات ممکن است بسته به محیط نصب ایجاد یا تغییر کنند.
 
-```
+```text
 ShopCRM/
-├── main.py
-├── models.py
-├── audit.py
-├── rate_limit.py
-├── permissions.py
-├── reset_owner.py
+├── README.md
+├── LICENSE
 ├── requirements.txt
-├── config.json
+├── .gitignore
 │
-├── shopcrm_analytics/
-│   ├── __init__.py
-│   ├── routes.py
-│   └── engine.py
-│
-├── templates/
-│   ├── base.html
-│   ├── login.html
-│   ├── index.html
-│   ├── quick.html
-│   ├── full.html
-│   ├── _invoice_form.html
-│   │
-│   ├── suppliers.html
-│   ├── supplier_form.html
-│   ├── stock_entries.html
-│   ├── stock_entry_form.html
-│   ├── stock_entry_detail.html
-│   │
-│   ├── sales.html
-│   ├── sale_detail.html
-│   ├── returns.html
-│   ├── sale_returns.html
-│   ├── customers.html
-│   ├── customer_detail.html
-│   │
-│   ├── admin.html
-│   ├── analytics.html
-│   ├── reports.html
-│   ├── search.html
-│   ├── low_stock.html
-│   ├── bulk_price_update.html
-│   │
-│   └── owner/
-│       ├── dashboard.html
-│       ├── users.html
-│       ├── user_form.html
-│       ├── settings.html
-│       ├── audit.html
-│       └── deleted_sales.html
-│
-├── static/
-│   ├── style.css
-│   ├── analytics.css
-│   ├── analytics.js
-│   ├── invoice.js
-│   ├── sale_edit.js
-│   ├── shortcuts.js
-│   │
-│   ├── fonts/
-│   └── vendor/
-│       ├── bootstrap/
-│       ├── bootstrap-icons/
-│       ├── chartjs/
-│       └── vazirmatn/
-│
-└── database.db              # داده‌های فروشگاه (در زمان اجرا)
+└── app/
+    ├── __init__.py
+    ├── __main__.py              # اجرای برنامه با python -m app
+    ├── main.py                 # ساخت و راه‌اندازی FastAPI
+    ├── models.py               # مدل‌های دیتابیس
+    ├── permissions.py          # تعریف مجوزها
+    ├── audit.py                # ثبت رویدادهای مدیریتی
+    ├── rate_limit.py           # محدودسازی تلاش ورود
+    ├── export_utils.py         # خروجی CSV و XLSX
+    │
+    ├── routes/                 # مسیرهای HTTP بر اساس دامنه
+    │   ├── auth.py
+    │   ├── dashboard.py
+    │   ├── customers.py
+    │   ├── inventory.py
+    │   ├── catalog.py
+    │   ├── sales.py
+    │   ├── search.py
+    │   ├── reports.py
+    │   ├── owner.py
+    │   └── backup.py
+    │
+    ├── analytics/              # موتور و API تحلیل پیشرفته
+    ├── templates/              # قالب‌های Jinja2
+    ├── static/                 # CSS، JavaScript، فونت و Vendorها
+    ├── scripts/                # ابزارهای نگه‌داری
+    │   └── reset_owner.py
+    └── data/                   # دیتابیس و تنظیمات محلی
+        ├── config.example.json
+        ├── config.json         # تنظیمات محلی (در Git نادیده گرفته می‌شود)
+        └── database.db         # داده‌های فروشگاه (در Git نادیده گرفته می‌شود)
 ```
 
 ---
@@ -504,7 +476,7 @@ ShopCRM/
 ### توصیه‌های نگه‌داری
 
 1. پیش از به‌روزرسانی برنامه یا تغییر مدل‌های داده، از دیتابیس نسخه پشتیبان تهیه کنید.
-2. فایل `database.db` واقعی فروشگاه را با دیتابیس نمونه یا فایل یک بسته به‌روزرسانی جایگزین نکنید.
+2. فایل `app/data/database.db` واقعی فروشگاه را با دیتابیس نمونه یا فایل یک بسته به‌روزرسانی جایگزین نکنید.
 3. فایل‌های پشتیبان را در محلی جدا از پوشه اصلی برنامه نگه دارید.
 4. رمز پیش‌فرض مالک را بلافاصله پس از اولین ورود تغییر دهید.
 5. برای استفاده روی شبکه، HTTPS و محدودسازی دسترسی شبکه را در نظر بگیرید.
@@ -516,7 +488,7 @@ ShopCRM/
 اگر رمز مالک را فراموش کردید:
 
 ```bash
-python reset_owner.py owner رمزجدید
+python -m app.scripts.reset_owner owner رمزجدید
 ```
 
 این اسکریپت:

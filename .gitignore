@@ -1,10 +1,18 @@
-database.db
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.pyo
+
+# Virtual environments
+.venv/
+venv/
+
+# Local runtime data / secrets
+app/data/database.db
+app/data/config.json
+app/data/*.restore.tmp
+*.db-wal
+*.db-shm
+
+# Local environment
 .env
-venv
-.venv
-config.json
-database.db.restore.tmp
-main.py.bak
-models.py.bak

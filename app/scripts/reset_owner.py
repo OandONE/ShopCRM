@@ -1,17 +1,23 @@
 """
 ریست حساب مالک - برای وقتی رمز فراموش شده.
 استفاده:
-    python reset_owner.py <username> <new_password>
+    python -m app.scripts.reset_owner <username> <new_password>
 
 مثال:
-    python reset_owner.py owner mynewpassword123
+    python -m app.scripts.reset_owner owner mynewpassword123
 """
 
 import sys
 import hashlib
 import secrets
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from sqlmodel import create_engine, Session, select
-from models import User, UserSession
+from app.models import User, UserSession
 
 
 def hash_password(password: str, salt: bytes | None = None) -> str:
@@ -23,7 +29,7 @@ def hash_password(password: str, salt: bytes | None = None) -> str:
 
 def main() -> None:
     if len(sys.argv) != 3:
-        print("Usage: python reset_owner.py <username> <new_password>")
+        print("Usage: python -m app.scripts.reset_owner <username> <new_password>")
         sys.exit(1)
 
     username = sys.argv[1].strip()
@@ -36,7 +42,8 @@ def main() -> None:
         print("❌ رمز عبور باید حداقل ۴ کاراکتر باشه")
         sys.exit(1)
 
-    engine = create_engine("sqlite:///database.db")
+    database_path = Path(__file__).resolve().parents[1] / "data" / "database.db"
+    engine = create_engine(f"sqlite:///{database_path}")
 
     with Session(engine) as s:
         owner = s.exec(select(User).where(User.role == "owner")).first()

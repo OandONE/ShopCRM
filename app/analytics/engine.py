@@ -25,7 +25,7 @@ from sqlalchemy import (
     select,
 )
 
-from models import (
+from ..models import (
     Column,
     # Product,
     Sale,
@@ -89,7 +89,7 @@ def _parse_date(value: Any, field_name: str) -> date:
 
 
 def normalize_config(raw: Any) -> dict[str, Any]:
-    """Validate and normalize the public analytics configuration."""
+    """Validate and normalize the public analytics configuration"""
     if not isinstance(raw, dict):
         raise AnalyticsValidationError("ساختار درخواست تحلیل معتبر نیست")
 
@@ -531,7 +531,7 @@ def _compile_filter_node(
 
     if dataset == "sales" and scope == "item":
         # Item conditions on a sales-level analysis mean: the invoice has at
-        # least one matching item. EXISTS avoids duplicate-count inflation.
+        # least one matching item. EXISTS avoids duplicate-count inflation
         item_match = (
             select(literal(1))
             .select_from(SaleItem)

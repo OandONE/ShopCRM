@@ -3,7 +3,7 @@
 from typing import Optional
 from fastapi import Request
 from sqlmodel import Session
-from models import AuditLog, User
+from .models import AuditLog, User
 from datetime import datetime, timezone
 
 
