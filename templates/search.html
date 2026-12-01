@@ -140,7 +140,7 @@ function doSearch() {
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     }[char]));
     const rows = data.map(sale => {
-      const itemInfo = `<strong>کالاها:</strong> ${escapeHtml(sale.items_summary || '—')}`;
+      const itemInfo = `<strong>کالاها:</strong> ${escapeHtml(sale.items_summary || '-')}`;
       const customInfo = Object.entries(sale.data || {})
         .map(([k, v]) => `<strong>${escapeHtml(k)}:</strong> ${escapeHtml(v)}`)
         .join('<br>');

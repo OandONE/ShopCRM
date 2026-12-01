@@ -47,7 +47,7 @@
           {% set balance = balances.get(customer.id, 0) %}
           <tr>
             <td><strong>{{ customer.full_name }}</strong></td>
-            <td>{{ customer.phone or '—' }}</td>
+            <td>{{ customer.phone or '-' }}</td>
             <td>
               {% if balance < 0 %}<span class="text-danger fw-bold">{{ '{:,}'.format(balance|abs) }} تومان بدهکار</span>
               {% else %}<span class="text-success fw-bold">{{ '{:,}'.format(balance) }} تومان</span>{% endif %}

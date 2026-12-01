@@ -89,7 +89,7 @@
           {% elif col.type == "choice" %}
             <select id="sale-col-{{ col.id }}" class="form-select" data-sale-col="{{ col.id }}"
                     {% if col.required %}required{% endif %}>
-              <option value="">— انتخاب کنید —</option>
+              <option value="">- انتخاب کنید -</option>
               {% for opt in (col.options or "").split(",") %}
                 {% set o = opt.strip() %}
                 {% if o %}<option value="{{ o }}">{{ o }}</option>{% endif %}
@@ -188,7 +188,7 @@
         <div class="col-md-2">
           <label class="form-label" for="add-db-price">قیمت دیتابیس</label>
           <input type="text" id="add-db-price" class="form-control" readonly
-                 placeholder="—">
+                 placeholder="-">
         </div>
 
         <div class="col-md-2">
@@ -227,7 +227,7 @@
             <input type="text" inputmode="numeric" id="item-col-{{ col.id }}" class="form-control" data-item-col="{{ col.id }}" data-required="{{ 1 if col.required else 0 }}">
           {% elif col.type == "choice" %}
             <select id="item-col-{{ col.id }}" class="form-select" data-item-col="{{ col.id }}" data-required="{{ 1 if col.required else 0 }}">
-              <option value="">—</option>
+              <option value="">-</option>
               {% for opt in (col.options or "").split(",") %}
                 {% set o = opt.strip() %}{% if o %}<option value="{{ o }}">{{ o }}</option>{% endif %}
               {% endfor %}

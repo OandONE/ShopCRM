@@ -78,7 +78,7 @@
           <textarea id="sale-edit-col-{{ col.id }}" class="form-control" rows="2" data-sale-col="{{ col.id }}" {% if col.required %}required{% endif %}>{{ value }}</textarea>
         {% elif col.type == 'choice' %}
           <select id="sale-edit-col-{{ col.id }}" class="form-select" data-sale-col="{{ col.id }}" {% if col.required %}required{% endif %}>
-            <option value="">— انتخاب کنید —</option>
+            <option value="">- انتخاب کنید -</option>
             {% for opt in (col.options or '').split(',') %}{% set o = opt.strip() %}{% if o %}<option value="{{ o }}" {% if value == o %}selected{% endif %}>{{ o }}</option>{% endif %}{% endfor %}
           </select>
         {% else %}
@@ -117,7 +117,7 @@
               <td>
                 {% if col.type == 'choice' %}
                   <select class="form-select form-select-sm" data-item-custom="{{ col.id }}" {% if col.required %}required{% endif %}>
-                    <option value="">—</option>{% for opt in (col.options or '').split(',') %}{% set o = opt.strip() %}{% if o %}<option value="{{ o }}" {% if val == o %}selected{% endif %}>{{ o }}</option>{% endif %}{% endfor %}
+                    <option value="">-</option>{% for opt in (col.options or '').split(',') %}{% set o = opt.strip() %}{% if o %}<option value="{{ o }}" {% if val == o %}selected{% endif %}>{{ o }}</option>{% endif %}{% endfor %}
                   </select>
                 {% elif col.type == 'textarea' %}
                   <textarea class="form-control form-control-sm" data-item-custom="{{ col.id }}" {% if col.required %}required{% endif %}>{{ val }}</textarea>
@@ -126,7 +126,7 @@
                 {% endif %}
               </td>
             {% endfor %}
-            <td class="text-nowrap"><strong data-line-total>—</strong></td>
+            <td class="text-nowrap"><strong data-line-total>-</strong></td>
             <td><button type="button" class="btn btn-sm btn-outline-danger" data-remove-item title="حذف این ردیف"><i class="bi bi-trash"></i></button></td>
           </tr>
           {% endfor %}
@@ -156,12 +156,12 @@
 {% else %}
   {% if data.sale_values %}
   <div class="card shadow-sm mb-3"><div class="card-header bg-secondary text-white"><i class="bi bi-info-circle"></i> اطلاعات فاکتور</div><div class="card-body"><div class="row g-3">
-    {% for v in data.sale_values %}<div class="col-md-4"><div class="border rounded p-2"><small class="text-body-secondary">{{ cols_by_id.get(v.column_id, '—') }}</small><div class="fw-semibold">{{ v.value }}</div></div></div>{% endfor %}
+    {% for v in data.sale_values %}<div class="col-md-4"><div class="border rounded p-2"><small class="text-body-secondary">{{ cols_by_id.get(v.column_id, '-') }}</small><div class="fw-semibold">{{ v.value }}</div></div></div>{% endfor %}
   </div></div></div>
   {% endif %}
   <div class="card shadow-sm mb-3"><div class="card-header bg-primary text-white"><i class="bi bi-cart3"></i> اقلام</div><div class="card-body"><div class="table-responsive">
     <table class="table table-striped align-middle"><thead class="table-dark"><tr><th>کالا</th><th>تعداد</th><th>قیمت DB</th><th>قیمت فروش</th><th>تخفیف/واحد</th><th>تخفیف ردیف</th><th>جمع</th></tr></thead><tbody>
-    {% for item in data["items"] %}<tr><td>{{ item.product_name }}</td><td>{{ item.quantity }}</td><td>{{ '{:,}'.format(item.db_unit_price) if item.db_unit_price is not none else '—' }}</td><td>{{ '{:,}'.format(item.manual_unit_price) }}</td><td>{{ '{:,}'.format(item.discount_per_unit) }}</td><td>{{ '{:,}'.format(item.discount_total or 0) }}</td><td><strong>{{ '{:,}'.format(item.final_line_total if item.final_line_total is not none else item.final_unit_price * item.quantity - (item.discount_total or 0) - (item.invoice_discount_share or 0)) }}</strong></td></tr>{% endfor %}
+    {% for item in data["items"] %}<tr><td>{{ item.product_name }}</td><td>{{ item.quantity }}</td><td>{{ '{:,}'.format(item.db_unit_price) if item.db_unit_price is not none else '-' }}</td><td>{{ '{:,}'.format(item.manual_unit_price) }}</td><td>{{ '{:,}'.format(item.discount_per_unit) }}</td><td>{{ '{:,}'.format(item.discount_total or 0) }}</td><td><strong>{{ '{:,}'.format(item.final_line_total if item.final_line_total is not none else item.final_unit_price * item.quantity - (item.discount_total or 0) - (item.invoice_discount_share or 0)) }}</strong></td></tr>{% endfor %}
     </tbody></table></div></div><div class="card-footer bg-body-secondary"><div class="d-flex justify-content-between flex-wrap gap-2"><span>تعداد کل اقلام: <strong>{{ data.total_qty }}</strong></span><span class="text-danger">تخفیف کل: <strong>{{ '{:,}'.format(data.total_discount) }} تومان</strong></span><span class="text-success fs-5">قابل پرداخت: <strong>{{ '{:,}'.format(data.total_final) }} تومان</strong></span></div></div></div>
 {% endif %}
 {% endblock %}

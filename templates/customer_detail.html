@@ -86,9 +86,9 @@
             {% elif tx.amount < 0 %}<span class="text-danger fw-bold">{{ '{:,}'.format(tx.amount) }}</span>
             {% else %}<span class="text-body-secondary">۰</span>{% endif %} تومان
           </td>
-          <td>{{ tx.note or '—' }}</td>
-          <td>{{ actors.get(tx.id, '—') }}</td>
-          <td>{% if tx.reference_type == 'sale' %}<a href="/sales/{{ tx.reference_id }}">فاکتور #{{ tx.reference_id }}</a>{% elif tx.reference_type == 'sale_return' %}مرجوعی #{{ tx.reference_id }}{% else %}—{% endif %}</td>
+          <td>{{ tx.note or '-' }}</td>
+          <td>{{ actors.get(tx.id, '-') }}</td>
+          <td>{% if tx.reference_type == 'sale' %}<a href="/sales/{{ tx.reference_id }}">فاکتور #{{ tx.reference_id }}</a>{% elif tx.reference_type == 'sale_return' %}مرجوعی #{{ tx.reference_id }}{% else %}-{% endif %}</td>
         </tr>
       {% else %}
         <tr><td colspan="6" class="text-center text-body-secondary py-4">هنوز تراکنشی ثبت نشده است.</td></tr>

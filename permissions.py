@@ -22,6 +22,19 @@ PERMISSION_GROUPS = [
         ("edit_customer", "ویرایش اطلاعات مشتری"),
         ("topup_wallet", "شارژ کیف پول مشتری"),
     ]),
+    ("تأمین‌کنندگان", [
+        ("view_suppliers", "مشاهده تأمین‌کنندگان"),
+        ("create_supplier", "افزودن تأمین‌کننده"),
+        ("edit_supplier", "ویرایش تأمین‌کننده"),
+        ("deactivate_supplier", "غیرفعال‌سازی و فعال‌سازی تأمین‌کننده"),
+    ]),
+    ("ورود کالا به انبار", [
+        ("view_stock_entries", "مشاهده سوابق ورود کالا"),
+        ("create_stock_entry", "ثبت ورود کالا از تأمین‌کننده"),
+        ("edit_stock_entry", "ویرایش ورود کالای ثبت‌شده"),
+        ("delete_stock_entry", "حذف ورود کالا"),
+        ("restore_stock_entry", "بازیابی ورود کالای حذف‌شده"),
+    ]),
     ("محصولات و انبار", [
         ("view_products", "مشاهده فهرست محصولات"),
         ("create_product", "افزودن محصول"),
@@ -93,4 +106,13 @@ LEGACY_FALLBACKS = {
     "edit_customer": ("__legacy_authenticated__",),
     "topup_wallet": ("__legacy_authenticated__",),
     "view_analytics": ("can_view_reports",),
+    "view_suppliers": ("can_manage_products",),
+    "create_supplier": ("can_manage_products",),
+    "edit_supplier": ("can_manage_products",),
+    "deactivate_supplier": ("can_manage_products",),
+    "view_stock_entries": ("can_manage_products",),
+    "create_stock_entry": ("can_manage_products",),
+    "edit_stock_entry": ("can_manage_products",),
+    "delete_stock_entry": ("can_manage_products",),
+    "restore_stock_entry": ("can_manage_products",),
 }

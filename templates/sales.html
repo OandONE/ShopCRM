@@ -111,16 +111,16 @@
               <td class="small">
                 {% if loop.first %}
                 <span data-timestamp="{{ sale.created_at.isoformat() }}"></span>
-                {% else %}—{% endif %}
+                {% else %}-{% endif %}
               </td>
               <td>{{ item.product_name }}</td>
               <td>{{ item.quantity }}</td>
-              <td><small>{{ '{:,}'.format(item.db_unit_price) if item.db_unit_price is not none else '—' }}</small></td>
+              <td><small>{{ '{:,}'.format(item.db_unit_price) if item.db_unit_price is not none else '-' }}</small></td>
               <td>{{ '{:,}'.format(item.manual_unit_price) }}</td>
               <td>
                 {% if item.discount_per_unit > 0 %}
                   <span class="text-danger">{{ '{:,}'.format(item.discount_per_unit) }}</span>
-                {% else %}—{% endif %}
+                {% else %}-{% endif %}
               </td>
               <td><strong>{{ '{:,}'.format(item.final_unit_price * item.quantity) }}</strong></td>
             </tr>
@@ -206,7 +206,7 @@ function applyFilters() {
     }
     tbody.innerHTML = list.map(s => {
       const dateStr = formatJalali(s.created_at);
-      const fmt = n => n != null ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : '—';
+      const fmt = n => n != null ? String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',') : '-';
       return `<tr>
         <td>
           <a href="/sales/${s.sale_id}" class="badge text-bg-secondary text-decoration-none">#${s.sale_id}</a>

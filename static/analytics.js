@@ -352,8 +352,8 @@
     }
     labels.forEach(label => {
       const row = document.createElement('tr');
-      const cells = [label, currentMap.has(label) ? formatNumber(currentMap.get(label)) : '—'];
-      if (isComparison) cells.push(compareMap.has(label) ? formatNumber(compareMap.get(label)) : '—');
+      const cells = [label, currentMap.has(label) ? formatNumber(currentMap.get(label)) : '-'];
+      if (isComparison) cells.push(compareMap.has(label) ? formatNumber(compareMap.get(label)) : '-');
       cells.forEach(text => {
         const cell = document.createElement('td');
         cell.textContent = text;

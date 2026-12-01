@@ -153,7 +153,7 @@
           <tr>
             <td>{{ c.name }}</td>
             <td>{{ c.desired_quantity }}</td>
-            <td>{{ c.note or '—' }}</td>
+            <td>{{ c.note or '-' }}</td>
             <td class="text-center">
               {% if can_manage_stock_alerts %}<form method="POST" action="/api/custom-alert/{{ c.id }}/ignore" class="d-inline">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

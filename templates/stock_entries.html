@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}ورود کالا به انبار - ShopCRM{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div><h2 class="h3 mb-1"><i class="bi bi-box-arrow-in-down"></i> ورود کالا به انبار</h2><div class="text-body-secondary small">ثبت خرید از تأمین‌کننده و مدیریت سوابق ورود کالا</div></div>
+  {% if can_create_stock_entry %}<a class="btn btn-success" href="/stock-entries/new"><i class="bi bi-plus-lg"></i> ثبت ورود جدید</a>{% endif %}
+</div>
+{% if can_view_stock_entries %}
+<div class="card shadow-sm"><div class="card-body">
+  <form method="GET" action="/stock-entries" class="row g-2 align-items-end mb-3">
+    <div class="col-md-5"><label class="form-label">فیلتر بر اساس تأمین‌کننده</label><select class="form-select" name="supplier_id"><option value="">همه تأمین‌کنندگان</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}" {% if selected_supplier_id == supplier.id %}selected{% endif %}>{{ supplier.name }}{% if not supplier.is_active %} (غیرفعال){% endif %}</option>{% endfor %}</select></div>
+    <div class="col-auto"><button class="btn btn-outline-primary">اعمال فیلتر</button></div>
+    {% if selected_supplier_id %}<div class="col-auto"><a class="btn btn-outline-secondary" href="/stock-entries">پاک‌کردن فیلتر</a></div>{% endif %}
+  </form>
+  {% if selected_supplier and not entries %}<div class="alert alert-info">برای «{{ selected_supplier.name }}» هنوز ورودی کالایی ثبت نشده است.</div>{% endif %}
+  <div class="table-responsive"><table class="table table-striped table-hover align-middle">
+    <thead class="table-dark"><tr><th>شناسه</th><th>تأمین‌کننده</th><th>شماره فاکتور</th><th>تاریخ خرید</th><th>تاریخ ورود به انبار</th><th>تعداد اقلام</th>{% if can_view_purchase_cost %}<th>مبلغ کل خرید</th>{% endif %}<th>وضعیت</th><th>عملیات</th></tr></thead>
+    <tbody>
+    {% for entry in entries %}
+      <tr class="{% if entry.is_deleted %}table-secondary{% endif %}">
+        <td>#{{ entry.id }}</td><td class="fw-semibold">{{ entry.supplier_name }}</td><td>{{ entry.invoice_number or '-' }}</td>
+        <td>{% if entry.purchase_date %}{{ format_tehran(entry.purchase_date) }}{% else %}-{% endif %}</td>
+        <td>{{ format_tehran(entry.received_at) }}</td><td>{{ item_counts.get(entry.id, 0) }}</td>
+        {% if can_view_purchase_cost %}<td class="fw-semibold">{{ '{:,}'.format(totals.get(entry.id, 0)) }} تومان</td>{% endif %}
+        <td>{% if entry.is_deleted %}<span class="badge text-bg-secondary">حذف‌شده</span>{% else %}<span class="badge text-bg-success">ثبت‌شده</span>{% endif %}</td>
+        <td><div class="btn-group btn-group-sm">
+          <a class="btn btn-outline-info" href="/stock-entries/{{ entry.id }}" title="جزئیات"><i class="bi bi-eye"></i></a>
+          {% if not entry.is_deleted and can_edit_stock_entry %}<a class="btn btn-outline-primary" href="/stock-entries/{{ entry.id }}/edit" title="ویرایش"><i class="bi bi-pencil"></i></a>{% endif %}
+          {% if not entry.is_deleted and can_delete_stock_entry %}<form method="POST" action="/api/stock-entries/{{ entry.id }}/delete" onsubmit="return confirm('این ورود کالا حذف شود و مقدار ثبت‌شده از موجودی کم شود؟')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-outline-danger" title="حذف"><i class="bi bi-trash"></i></button></form>{% endif %}
+          {% if entry.is_deleted and can_restore_stock_entry %}<form method="POST" action="/api/stock-entries/{{ entry.id }}/restore" onsubmit="return confirm('این ورود کالا بازیابی شود و موجودی دوباره افزایش پیدا کند؟')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-outline-success" title="بازیابی"><i class="bi bi-arrow-counterclockwise"></i></button></form>{% endif %}
+        </div></td>
+      </tr>
+    {% else %}<tr><td colspan="{{ 9 if can_view_purchase_cost else 8 }}" class="text-center text-body-secondary py-4">هنوز ورودی کالایی ثبت نشده است.</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</div></div>
+{% else %}
+<div class="alert alert-info">برای مشاهده سوابق باید دسترسی «مشاهده سوابق ورود کالا» داشته باشید. امکان ثبت ورود جدید از دکمه بالای صفحه فراهم است.</div>
+{% endif %}
+{% endblock %}

@@ -15,7 +15,7 @@
         <tr>
           <td><strong>#{{ sale.id }}</strong></td>
           <td>{{ sale.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
-          <td>{{ sale.items_summary or '—' }}</td>
+          <td>{{ sale.items_summary or '-' }}</td>
           <td>{{ sale.returned_quantity }}</td>
           <td>{{ '{:,}'.format(sale.total) }} تومان</td>
           <td><a class="btn btn-sm btn-primary" href="/sales/{{ sale.id }}/returns">{{ "ثبت / مشاهده مرجوعی" if current_user.has_permission("create_return") else "مشاهده مرجوعی" }}</a></td>

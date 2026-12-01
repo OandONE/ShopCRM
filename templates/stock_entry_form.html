@@ -1,0 +1,176 @@
+{% extends "base.html" %}
+{% block title %}{{ 'ویرایش ورود کالا' if is_edit else 'ثبت ورود کالا' }} - ShopCRM{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div><h2 class="h3 mb-1"><i class="bi bi-box-arrow-in-down"></i> {{ 'ویرایش ورود کالا به انبار' if is_edit else 'ثبت ورود کالا به انبار' }}</h2><div class="text-body-secondary small">هر ثبت می‌تواند چند محصول از یک تأمین‌کننده داشته باشد.</div></div>
+  <a href="/stock-entries" class="btn btn-outline-secondary"><i class="bi bi-arrow-right"></i> بازگشت به سوابق</a>
+</div>
+{% if not suppliers %}
+<div class="alert alert-warning">هنوز تأمین‌کننده فعالی ثبت نشده است. ابتدا یک تأمین‌کننده اضافه کنید. {% if current_user.has_permission('create_supplier') %}<a href="/suppliers">رفتن به مدیریت تأمین‌کنندگان</a>{% endif %}</div>
+{% endif %}
+<form method="POST" action="{{ '/api/stock-entries/' ~ entry.id ~ '/update' if is_edit else '/api/stock-entries/add' }}" id="stockEntryForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="card shadow-sm mb-4"><div class="card-header bg-primary text-white"><i class="bi bi-clipboard-data"></i> اطلاعات ثبت خرید</div><div class="card-body row g-3">
+    <div class="col-md-4"><label class="form-label">تأمین‌کننده <span class="text-danger">*</span></label><select class="form-select" name="supplier_id" required><option value="">انتخاب تأمین‌کننده</option>{% for supplier in suppliers %}<option value="{{ supplier.id }}" {% if entry and supplier.id == entry.supplier_id %}selected{% endif %}>{{ supplier.name }}{% if not supplier.is_active %} (غیرفعال){% endif %}</option>{% endfor %}</select></div>
+    <div class="col-md-4"><label class="form-label">شماره فاکتور / رسید <span class="text-body-secondary small">(اختیاری)</span></label><input class="form-control" name="invoice_number" maxlength="100" value="{{ entry.invoice_number or '' if entry else '' }}" placeholder="در صورت وجود"></div>
+    <div class="col-md-4"><label class="form-label">تاریخ و ساعت خرید <span class="text-body-secondary small">(اختیاری)</span></label><input class="form-control" type="datetime-local" name="purchase_date" value="{{ purchase_date_input }}"></div>
+    <div class="col-md-5"><label class="form-label">تاریخ و ساعت ورود به انبار <span class="text-danger">*</span></label><input class="form-control" type="datetime-local" name="received_at" required value="{{ received_at_input }}"><div class="form-text">به‌صورت پیش‌فرض زمان فعلی است و قابل تغییر است.</div></div>
+    <div class="col-md-7"><label class="form-label">توضیحات</label><input class="form-control" name="notes" maxlength="3000" value="{{ entry.notes or '' if entry else '' }}" placeholder="توضیحات اختیاری درباره این خرید"></div>
+  </div></div>
+
+  <div class="card shadow-sm mb-4"><div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2"><span><i class="bi bi-cart-plus"></i> محصولات خریداری‌شده</span><div class="d-flex gap-2"><button type="button" class="btn btn-sm btn-outline-primary" id="addLineBtn"><i class="bi bi-plus-lg"></i> افزودن محصول به خرید</button>{% if can_create_product %}<button type="button" class="btn btn-sm btn-success" data-bs-toggle="modal" data-bs-target="#newProductModal"><i class="bi bi-box-seam"></i> تعریف محصول جدید</button>{% endif %}</div></div>
+    <div class="card-body"><div class="table-responsive"><table class="table table-bordered align-middle" id="stockItemsTable"><thead class="table-light"><tr><th style="min-width:240px">محصول</th><th style="min-width:100px">تعداد</th><th style="min-width:160px">قیمت خرید واحد (تومان)</th><th style="min-width:160px">قیمت فروش واحد (تومان)</th><th style="min-width:150px">جمع ردیف</th><th>حذف</th></tr></thead><tbody id="stockItemsBody">
+    {% for item in entry_items %}<tr class="stock-entry-line">
+      <td><select class="form-select product-select" name="product_id" required><option value="">انتخاب محصول</option>{% for product in products %}<option value="{{ product.id }}" data-purchase="{{ product.purchase_price if product.purchase_price is not none else '' }}" data-sale="{{ product.price if product.price is not none else '' }}" {% if product.id == item.product_id %}selected{% endif %}>{{ product.name }}</option>{% endfor %}</select></td>
+      <td><input class="form-control line-quantity" type="number" min="1" step="1" name="quantity" value="{{ item.quantity }}" required></td>
+      <td><input class="form-control line-purchase" type="text" inputmode="numeric" name="unit_purchase_price" value="{{ item.unit_purchase_price }}" required></td>
+      <td><input class="form-control line-sale" type="text" inputmode="numeric" name="unit_sale_price" value="{{ item.unit_sale_price if item.unit_sale_price is not none else '' }}"></td>
+      <td class="line-total text-nowrap">-</td><td><button type="button" class="btn btn-sm btn-outline-danger remove-line" title="حذف ردیف"><i class="bi bi-x-lg"></i></button></td>
+    </tr>{% endfor %}
+    {% if not entry_items %}<tr class="stock-entry-line">
+      <td><select class="form-select product-select" name="product_id" required><option value="">انتخاب محصول</option>{% for product in products %}<option value="{{ product.id }}" data-purchase="{{ product.purchase_price if product.purchase_price is not none else '' }}" data-sale="{{ product.price if product.price is not none else '' }}">{{ product.name }}</option>{% endfor %}</select></td>
+      <td><input class="form-control line-quantity" type="number" min="1" step="1" name="quantity" value="1" required></td>
+      <td><input class="form-control line-purchase" type="text" inputmode="numeric" name="unit_purchase_price" required></td>
+      <td><input class="form-control line-sale" type="text" inputmode="numeric" name="unit_sale_price"></td>
+      <td class="line-total text-nowrap">-</td><td><button type="button" class="btn btn-sm btn-outline-danger remove-line" title="حذف ردیف"><i class="bi bi-x-lg"></i></button></td>
+    </tr>{% endif %}
+    </tbody><tfoot><tr><th colspan="4" class="text-end">مجموع خرید</th><th id="grandTotal">۰ تومان</th><th></th></tr></tfoot></table></div>
+    <div class="form-text">با انتخاب محصول موجود، قیمت خرید و فروش فعلی آن در فیلدها قرار می‌گیرد و قابل تغییر است. خالی‌گذاشتن قیمت فروش مجاز است.</div>
+    </div>
+  </div>
+  <div class="d-flex justify-content-end gap-2"><a href="/stock-entries" class="btn btn-outline-secondary">انصراف</a><button type="submit" class="btn btn-primary btn-lg" {% if not suppliers %}disabled{% endif %}><i class="bi bi-check2-circle"></i> {{ 'ذخیره تغییرات' if is_edit else 'ثبت ورود کالا و افزایش موجودی' }}</button></div>
+</form>
+
+{% if can_create_product %}
+<div class="modal fade" id="newProductModal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content">
+  <div class="modal-header"><h5 class="modal-title"><i class="bi bi-box-seam"></i> تعریف محصول جدید</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body"><form id="newProductForm" class="row g-3">
+    <div class="col-md-6"><label class="form-label">نام محصول <span class="text-danger">*</span></label><input class="form-control" name="name" required maxlength="180"></div>
+    <div class="col-md-6"><label class="form-label">قیمت خرید پیش‌فرض (تومان) <span class="text-body-secondary small">اختیاری</span></label><input class="form-control" name="purchase_price" inputmode="numeric"></div>
+    <div class="col-md-6"><label class="form-label">قیمت فروش (تومان) <span class="text-body-secondary small">اختیاری</span></label><input class="form-control" name="price" inputmode="numeric"></div>
+    <div class="col-md-6"><label class="form-label">حد هشدار موجودی <span class="text-body-secondary small">اختیاری</span></label><input class="form-control" type="number" name="low_stock_threshold" min="0" value="0"></div>
+    <div class="col-12"><label class="form-label">دسته‌بندی‌ها <span class="text-body-secondary small">اختیاری</span></label><div class="row g-2">{% for category in categories %}<div class="col-md-4 col-sm-6"><label class="form-check"><input class="form-check-input" type="checkbox" name="category_ids" value="{{ category.id }}"><span class="form-check-label">{{ category.name }}</span></label></div>{% else %}<div class="small text-body-secondary">دسته‌بندی‌ای تعریف نشده است.</div>{% endfor %}</div></div>
+    <div class="col-12"><div class="small text-body-secondary">موجودی اولیه محصول صفر خواهد بود؛ تعداد در همین ثبت خرید به انبار اضافه می‌شود.</div></div>
+  </form><div class="alert alert-danger d-none mt-3" id="newProductError"></div></div>
+  <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">انصراف</button><button type="button" class="btn btn-success" id="createProductBtn">ایجاد و افزودن به لیست خرید</button></div>
+</div></div></div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+(() => {
+  const body = document.getElementById('stockItemsBody');
+  const form = document.getElementById('stockEntryForm');
+  const fmt = value => new Intl.NumberFormat('fa-IR').format(value || 0);
+  const stockProducts = [
+    {% for product in products %}{id: {{ product.id }}, name: {{ product.name|tojson }}, purchase: {{ product.purchase_price|tojson }}, sale: {{ product.price|tojson }}},{% endfor %}
+  ];
+  const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const productOptions = () => '<option value="">انتخاب محصول</option>' + stockProducts.map(p => `<option value="${p.id}" data-purchase="${p.purchase ?? ''}" data-sale="${p.sale ?? ''}">${escapeHtml(p.name)}</option>`).join('');
+  function updateTotals() {
+    let total = 0;
+    body.querySelectorAll('tr.stock-entry-line').forEach(row => {
+      const qty = Number(row.querySelector('.line-quantity').value || 0);
+      const normalizedPrice = String(row.querySelector('.line-purchase').value || '').replace(/[۰-۹٠-٩]/g, ch => '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩'.indexOf(ch) < 10 ? String('۰۱۲۳۴۵۶۷۸۹'.indexOf(ch)) : String('٠١٢٣٤٥٦٧٨٩'.indexOf(ch)) ).replace(/[٬,\s]/g, '');
+      const price = Number(normalizedPrice);
+      const lineTotal = qty > 0 && Number.isFinite(price) ? qty * price : 0;
+      total += lineTotal;
+      row.querySelector('.line-total').textContent = lineTotal ? `${fmt(lineTotal)} تومان` : '-';
+    });
+    document.getElementById('grandTotal').textContent = `${fmt(total)} تومان`;
+  }
+  function bindRow(row) {
+    row.querySelector('.product-select').addEventListener('change', event => {
+      const option = event.target.selectedOptions[0];
+      row.querySelector('.line-purchase').value = option?.dataset.purchase || '';
+      row.querySelector('.line-sale').value = option?.dataset.sale || '';
+      updateTotals();
+    });
+    row.querySelectorAll('input').forEach(input => input.addEventListener('input', updateTotals));
+    row.querySelector('.remove-line').addEventListener('click', () => {
+      if (body.querySelectorAll('tr.stock-entry-line').length === 1) {
+        row.querySelector('select').value = '';
+        row.querySelector('.line-quantity').value = '1';
+        row.querySelector('.line-purchase').value = '';
+        row.querySelector('.line-sale').value = '';
+      } else row.remove();
+      updateTotals();
+    });
+  }
+  function addLine(productId = null, purchase = '', sale = '') {
+    const row = document.createElement('tr');
+    row.className = 'stock-entry-line';
+    row.innerHTML = `<td><select class="form-select product-select" name="product_id" required>${productOptions()}</select></td>
+      <td><input class="form-control line-quantity" type="number" min="1" step="1" name="quantity" value="1" required></td>
+      <td><input class="form-control line-purchase" type="text" inputmode="numeric" name="unit_purchase_price" value="${purchase}" required></td>
+      <td><input class="form-control line-sale" type="text" inputmode="numeric" name="unit_sale_price" value="${sale}"></td>
+      <td class="line-total text-nowrap">-</td><td><button type="button" class="btn btn-sm btn-outline-danger remove-line"><i class="bi bi-x-lg"></i></button></td>`;
+    body.appendChild(row);
+    bindRow(row);
+    if (productId) row.querySelector('select').value = String(productId);
+    updateTotals();
+  }
+  body.querySelectorAll('tr.stock-entry-line').forEach(bindRow);
+  body.querySelectorAll('.line-quantity,.line-purchase,.line-sale').forEach(el => el.addEventListener('input', updateTotals));
+  document.getElementById('addLineBtn').addEventListener('click', () => addLine());
+  updateTotals();
+
+  {% if not is_edit %}
+  const receivedInput = document.querySelector('input[name="received_at"]');
+  let receivedTimeEdited = false;
+  const currentTehranDateTime = () => {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Tehran', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+    }).formatToParts(new Date()).map(part => [part.type, part.value]));
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+  };
+  receivedInput.addEventListener('input', () => { receivedTimeEdited = true; });
+  setInterval(() => {
+    if (!receivedTimeEdited && document.activeElement !== receivedInput) {
+      receivedInput.value = currentTehranDateTime();
+    }
+  }, 30000);
+  {% endif %}
+
+  {% if can_create_product %}
+  document.getElementById('createProductBtn').addEventListener('click', async () => {
+    const productForm = document.getElementById('newProductForm');
+    const errorBox = document.getElementById('newProductError');
+    errorBox.classList.add('d-none');
+    const data = Object.fromEntries(new FormData(productForm).entries());
+    data.category_ids = [...productForm.querySelectorAll('input[name="category_ids"]:checked')].map(el => Number(el.value));
+    try {
+      const response = await fetch('/api/stock-entry/products/add', {
+        method: 'POST', headers: {'Content-Type':'application/json','X-CSRF-Token':window.CSRF_TOKEN},
+        body: JSON.stringify(data)
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || 'ثبت محصول انجام نشد');
+      stockProducts.push({id: result.id, name: result.name, purchase: result.purchase_price, sale: result.price});
+      const optionHTML = `<option value="${result.id}" data-purchase="${result.purchase_price ?? ''}" data-sale="${result.price ?? ''}">${escapeHtml(result.name)}</option>`;
+      document.querySelectorAll('.product-select').forEach(select => select.insertAdjacentHTML('beforeend', optionHTML));
+      let row = [...body.querySelectorAll('tr.stock-entry-line')].find(item => !item.querySelector('.product-select').value);
+      if (!row) { addLine(); row = body.lastElementChild; }
+      row.querySelector('.product-select').value = String(result.id);
+      row.querySelector('.line-purchase').value = result.purchase_price ?? '';
+      row.querySelector('.line-sale').value = result.price ?? '';
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('newProductModal')).hide();
+      productForm.reset(); updateTotals();
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.classList.remove('d-none');
+    }
+  });
+  {% endif %}
+  form.addEventListener('submit', event => {
+    const rows = [...body.querySelectorAll('tr.stock-entry-line')];
+    const selectedRows = rows.filter(row => row.querySelector('.product-select').value);
+    const ids = selectedRows.map(row => row.querySelector('.product-select').value);
+    if (!ids.length) { event.preventDefault(); alert('حداقل یک محصول انتخاب کنید.'); return; }
+    if (new Set(ids).size !== ids.length) { event.preventDefault(); alert('هر محصول را فقط یک بار در هر ثبت انتخاب کنید.'); return; }
+    rows.filter(row => !row.querySelector('.product-select').value).forEach(row => row.remove());
+  });
+})();
+</script>
+{% endblock %}

@@ -24,7 +24,7 @@
             <td><code>{{ u.username }}</code></td>
             <td>{{ u.full_name or '-' }}</td>
             <td>{% if u.role == 'owner' %}<span class="badge text-bg-warning">مالک</span>{% else %}<span class="badge text-bg-info">ادمین</span>{% endif %}</td>
-            <td><span class="small">{{ parent_labels.get(u.id, 'بدون والد مشخص') }}</span></td>
+            <td><span class="small">{{ parent_labels.get(u.id, 'بدون زیرمجموعه مشخص') }}</span></td>
             <td>{% if not u.is_active %}<span class="badge text-bg-secondary">تعلیق</span>{% else %}<span class="badge text-bg-success">فعال</span>{% endif %}</td>
             <td>
               {% if u.role == 'owner' %}
@@ -50,7 +50,7 @@
                   <button type="submit" class="btn btn-outline-danger" title="حذف"><i class="bi bi-trash"></i></button>
                 </form>
               </div>
-              {% else %}<small class="text-body-secondary">—</small>{% endif %}
+              {% else %}<small class="text-body-secondary">-</small>{% endif %}
             </td>
           </tr>
           {% else %}

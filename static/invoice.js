@@ -30,7 +30,7 @@
              .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
   const formatJalali = (iso) => {
-    if (!iso) return '—';
+    if (!iso) return '-';
     try {
       return new Intl.DateTimeFormat('fa-IR', {
         year: 'numeric', month: '2-digit', day: '2-digit',
@@ -698,7 +698,7 @@
       return `<tr data-cart-index="${i}">
         <td><input class="form-control form-control-sm" style="min-width:130px" data-cart-field="product_name" aria-label="نام کالا" value="${escapeHtml(it.product_name)}"></td>
         <td><input class="form-control form-control-sm" style="width:78px" type="number" min="1" step="1" data-cart-field="quantity" aria-label="تعداد" value="${qty}"></td>
-        <td><input class="form-control form-control-sm" style="width:112px" inputmode="numeric" data-cart-field="db_unit_price" aria-label="قیمت دیتابیس" value="${it.db_unit_price != null ? formatNumber(it.db_unit_price) : ''}" placeholder="—"></td>
+        <td><input class="form-control form-control-sm" style="width:112px" inputmode="numeric" data-cart-field="db_unit_price" aria-label="قیمت دیتابیس" value="${it.db_unit_price != null ? formatNumber(it.db_unit_price) : ''}" placeholder="-"></td>
         <td><input class="form-control form-control-sm" style="width:120px" inputmode="numeric" data-cart-field="manual_unit_price" aria-label="قیمت فروش" value="${formatNumber(it.manual_unit_price)}"></td>
         <td><div class="d-flex gap-1" style="min-width:165px">
           <select class="form-select form-select-sm" data-cart-field="discount_mode" aria-label="نوع تخفیف" style="max-width:82px">

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}جزئیات ورود کالا #{{ entry.id }} - ShopCRM{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div><h2 class="h3 mb-1"><i class="bi bi-clipboard-check"></i> جزئیات ورود کالا #{{ entry.id }}</h2><div class="text-body-secondary small">ثبت خرید از تأمین‌کننده؛ مستقل از فاکتورهای فروش</div></div>
+  <div class="d-flex gap-2 flex-wrap"><a href="/stock-entries" class="btn btn-outline-secondary">بازگشت به سوابق</a>{% if not entry.is_deleted and can_edit_stock_entry %}<a href="/stock-entries/{{ entry.id }}/edit" class="btn btn-outline-primary"><i class="bi bi-pencil"></i> ویرایش</a>{% endif %}</div>
+</div>
+{% if entry.is_deleted %}<div class="alert alert-warning">این ثبت حذف شده است و اثر آن از موجودی انبار برگشت داده شده است.</div>{% endif %}
+<div class="card shadow-sm mb-4"><div class="card-header">اطلاعات ثبت خرید</div><div class="card-body row g-3">
+  <div class="col-md-3"><div class="text-body-secondary small">تأمین‌کننده</div><strong>{{ entry.supplier_name }}</strong></div>
+  <div class="col-md-3"><div class="text-body-secondary small">شماره فاکتور / رسید</div><strong>{{ entry.invoice_number or '-' }}</strong></div>
+  <div class="col-md-3"><div class="text-body-secondary small">تاریخ خرید</div><strong>{% if entry.purchase_date %}{{ format_tehran(entry.purchase_date) }}{% else %}-{% endif %}</strong></div>
+  <div class="col-md-3"><div class="text-body-secondary small">تاریخ ورود به انبار</div><strong>{{ format_tehran(entry.received_at) }}</strong></div>
+  {% if entry.notes %}<div class="col-12"><div class="text-body-secondary small">توضیحات</div>{{ entry.notes }}</div>{% endif %}
+</div></div>
+<div class="card shadow-sm mb-4"><div class="card-header">اقلام ثبت‌شده</div><div class="card-body"><div class="table-responsive"><table class="table table-striped align-middle">
+  <thead class="table-dark"><tr><th>محصول</th><th>تعداد</th>{% if can_view_purchase_cost %}<th>قیمت خرید واحد</th>{% endif %}<th>قیمت فروش ثبت‌شده</th>{% if can_view_purchase_cost %}<th>جمع خرید</th>{% endif %}</tr></thead>
+  <tbody>{% for item in items %}<tr><td>{{ item.product_name }}</td><td>{{ '{:,}'.format(item.quantity) }}</td>{% if can_view_purchase_cost %}<td>{{ '{:,}'.format(item.unit_purchase_price) }} تومان</td>{% endif %}<td>{% if item.unit_sale_price is not none %}{{ '{:,}'.format(item.unit_sale_price) }} تومان{% else %}-{% endif %}</td>{% if can_view_purchase_cost %}<td>{{ '{:,}'.format(item.quantity * item.unit_purchase_price) }} تومان</td>{% endif %}</tr>{% else %}<tr><td colspan="5" class="text-center text-body-secondary">موردی ثبت نشده است.</td></tr>{% endfor %}</tbody>
+  {% if can_view_purchase_cost %}<tfoot><tr><th colspan="4" class="text-end">مجموع خرید</th><th>{{ '{:,}'.format(total) }} تومان</th></tr></tfoot>{% endif %}
+</table></div></div></div>
+<div class="card shadow-sm mb-4"><div class="card-header"><i class="bi bi-clock-history"></i> تاریخچه تغییرات این ثبت</div><div class="card-body"><div class="list-group list-group-flush">
+  {% for event in history %}<div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2"><div><strong>{% if event.action == 'created' %}ثبت اولیه{% elif event.action == 'updated' %}ویرایش اطلاعات{% elif event.action == 'deleted' %}حذف و برگشت موجودی{% elif event.action == 'restored' %}بازیابی و افزایش موجودی{% else %}{{ event.action }}{% endif %}</strong><div class="small text-body-secondary">انجام‌دهنده: {{ history_actors.get(event.id, '-') }}</div>
+    {% if history_summaries.get(event.id) %}<ul class="small text-body-secondary mt-2 mb-0">{% for summary in history_summaries[event.id] %}<li>{{ summary }}</li>{% endfor %}</ul>{% endif %}
+  </div><span class="small text-body-secondary">{{ format_tehran(event.created_at) }}</span></div>{% else %}<div class="text-body-secondary">تاریخچه‌ای موجود نیست.</div>{% endfor %}
+</div></div></div>
+<div class="d-flex justify-content-end gap-2">
+  {% if not entry.is_deleted and can_delete_stock_entry %}<form method="POST" action="/api/stock-entries/{{ entry.id }}/delete" onsubmit="return confirm('این ثبت حذف شود و موجودی از انبار کم شود؟')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-outline-danger"><i class="bi bi-trash"></i> حذف ورود کالا</button></form>{% endif %}
+  {% if entry.is_deleted and can_restore_stock_entry %}<form method="POST" action="/api/stock-entries/{{ entry.id }}/restore" onsubmit="return confirm('این ثبت بازیابی شود و موجودی دوباره افزایش پیدا کند؟')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-success"><i class="bi bi-arrow-counterclockwise"></i> بازیابی</button></form>{% endif %}
+</div>
+{% endblock %}

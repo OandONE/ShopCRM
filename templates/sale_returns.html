@@ -46,7 +46,7 @@
               <input class="form-control form-control-sm restock-qty" type="number" min="0" max="0" value="0" aria-label="تعداد برگشت به انبار برای {{ item.product_name }}" title="تعداد برگشت به انبار برای {{ item.product_name }}" style="min-width:85px" {% if not row.can_restock or row.remaining_qty == 0 %}disabled{% endif %}>
               <small class="text-body-secondary">فقط سالم‌ها</small>
             </td>
-            <td><span class="suggested-refund">—</span></td>
+            <td><span class="suggested-refund">-</span></td>
             <td><input class="form-control form-control-sm refund-amount" type="number" min="0" value="0" aria-label="مبلغ بازپرداخت برای {{ item.product_name }}" title="مبلغ بازپرداخت برای {{ item.product_name }}" style="min-width:130px" disabled></td>
           </tr>
         {% endfor %}
@@ -140,7 +140,7 @@
       const afterAmount = Math.floor(linePayable * (alreadyReturned + q) / originalQty);
       const returnedBasisAmount = Math.max(0, afterAmount - beforeAmount);
       const amount = Math.floor((returnedBasisAmount * (100 - pct) + 50) / 100);
-      suggested.textContent = q ? fmt(amount) + ' تومان' : '—';
+      suggested.textContent = q ? fmt(amount) + ' تومان' : '-';
       refund.value = q ? amount : 0;
       updateTotal();
     });

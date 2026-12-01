@@ -34,7 +34,7 @@ def write_audit(
 ) -> None:
     """
     یه ردیف AuditLog می‌نویسه و بلافاصله commit می‌کنه.
-    هرگز raise نمی‌کنه — اگه log شکست بخوره، جریان اصلی ادامه پیدا می‌کنه.
+    هرگز raise نمی‌کنه - اگه log شکست بخوره، جریان اصلی ادامه پیدا می‌کنه
     """
     try:
         if user is not None:
@@ -89,6 +89,14 @@ AUDIT_ACTION_LABELS = {
     "user.delete": "حذف ادمین",
     "customer.create": "ثبت مشتری",
     "customer.update": "ویرایش اطلاعات مشتری",
+    "supplier.create": "ثبت تأمین‌کننده",
+    "supplier.update": "ویرایش تأمین‌کننده",
+    "supplier.activate": "فعال‌سازی تأمین‌کننده",
+    "supplier.deactivate": "غیرفعال‌سازی تأمین‌کننده",
+    "stock_entry.create": "ثبت ورود کالا به انبار",
+    "stock_entry.update": "ویرایش ورود کالا به انبار",
+    "stock_entry.delete": "حذف ورود کالا از انبار",
+    "stock_entry.restore": "بازیابی ورود کالا به انبار",
     "wallet.topup": "شارژ کیف پول مشتری",
     "wallet.return_approved": "تعیین تکلیف و تأیید بازپرداخت",
     "sale.create_invoice": "ثبت فاکتور فروش",
@@ -99,6 +107,7 @@ AUDIT_ACTION_LABELS = {
     "sale.return": "ثبت مرجوعی فروش",
     "sale.restore": "بازیابی فروش حذف‌شده",
     "product.create": "افزودن محصول",
+    "product.create_from_stock_entry": "افزودن محصول از صفحه ورود کالا",
     "product.update": "ویرایش محصول",
     "product.archive": "بایگانی محصول",
     "product.activate": "فعال‌سازی محصول",
@@ -122,6 +131,8 @@ AUDIT_ACTION_LABELS = {
 AUDIT_TARGET_LABELS = {
     "user": "ادمین",
     "customer": "مشتری",
+    "supplier": "تأمین‌کننده",
+    "stock_entry": "ورود کالا به انبار",
     "sale": "فروش / فاکتور",
     "sale_return": "مرجوعی",
     "product": "محصول",
@@ -163,5 +174,5 @@ def audit_action_label(action: str, target_type: str | None = None) -> str:
 
 def audit_target_label(target_type: str | None) -> str:
     if not target_type:
-        return "—"
+        return "-"
     return AUDIT_TARGET_LABELS.get(target_type, "مورد مرتبط")

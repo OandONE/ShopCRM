@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}تأمین‌کنندگان و عمده‌فروش‌ها - ShopCRM{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+  <div><h2 class="h3 mb-1"><i class="bi bi-truck"></i> تأمین‌کنندگان و عمده‌فروش‌ها</h2><div class="text-body-secondary small">اطلاعات تماس و وضعیت تأمین‌کنندگان</div></div>
+  {% if current_user.has_permission('view_stock_entries') or current_user.has_permission('create_stock_entry') %}<a class="btn btn-outline-primary" href="/stock-entries"><i class="bi bi-box-arrow-in-down"></i> ورود کالا به انبار</a>{% endif %}
+</div>
+{% if can_create_supplier %}
+<div class="card shadow-sm mb-4">
+  <div class="card-header bg-primary text-white"><i class="bi bi-plus-circle"></i> ثبت تأمین‌کننده جدید</div>
+  <div class="card-body">
+    <form method="POST" action="/api/suppliers/add" class="row g-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="col-md-4"><label class="form-label">نام <span class="text-danger">*</span></label><input class="form-control" name="name" maxlength="180" required></div>
+      <div class="col-md-3"><label class="form-label">تلفن</label><input class="form-control" name="phone" maxlength="60"></div>
+      <div class="col-md-5"><label class="form-label">آدرس</label><input class="form-control" name="address" maxlength="1500"></div>
+      <div class="col-12"><label class="form-label">توضیحات</label><textarea class="form-control" name="notes" rows="2" maxlength="3000"></textarea></div>
+      <div class="col-12"><button class="btn btn-success"><i class="bi bi-check-lg"></i> ثبت تأمین‌کننده</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% if can_view_suppliers or can_edit_supplier or can_deactivate_supplier %}
+<div class="card shadow-sm">
+  <div class="card-header d-flex justify-content-between align-items-center"><span><i class="bi bi-list-ul"></i> فهرست تأمین‌کنندگان</span><span class="badge text-bg-secondary">{{ suppliers|length }} مورد</span></div>
+  <div class="card-body"><div class="table-responsive">
+    <table class="table table-striped table-hover align-middle">
+      <thead class="table-dark"><tr><th>نام</th><th>تلفن</th><th>آدرس</th><th>توضیحات</th><th>وضعیت</th><th class="text-center">عملیات</th></tr></thead>
+      <tbody>
+      {% for supplier in suppliers %}
+        <tr>
+          <td class="fw-semibold">{{ supplier.name }}</td><td>{{ supplier.phone or '-' }}</td><td>{{ supplier.address or '-' }}</td><td class="small">{{ supplier.notes or '-' }}</td>
+          <td>{% if supplier.is_active %}<span class="badge text-bg-success">فعال</span>{% else %}<span class="badge text-bg-secondary">غیرفعال</span>{% endif %}</td>
+          <td class="text-center"><div class="btn-group btn-group-sm">
+            {% if current_user.has_permission('view_stock_entries') %}<a class="btn btn-outline-info" href="/stock-entries?supplier_id={{ supplier.id }}" title="سوابق ورود از این تأمین‌کننده"><i class="bi bi-clock-history"></i></a>{% endif %}
+            {% if can_edit_supplier %}<button class="btn btn-outline-primary" type="button" title="ویرایش" onclick='editSupplier({{ supplier.id }}, {{ supplier.name|tojson }}, {{ (supplier.phone or "")|tojson }}, {{ (supplier.address or "")|tojson }}, {{ (supplier.notes or "")|tojson }})'><i class="bi bi-pencil"></i></button>{% endif %}
+            {% if can_deactivate_supplier %}<form method="POST" action="/api/suppliers/{{ supplier.id }}/toggle-active" onsubmit="return confirm('{{ 'تأمین‌کننده غیرفعال شود؟ سوابق خرید حفظ می‌شوند.' if supplier.is_active else 'تأمین‌کننده دوباره فعال شود؟' }}')"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="btn btn-outline-{{ 'warning' if supplier.is_active else 'success' }}" title="{{ 'غیرفعال‌سازی' if supplier.is_active else 'فعال‌سازی' }}"><i class="bi bi-{{ 'pause-circle' if supplier.is_active else 'play-circle' }}"></i></button></form>{% endif %}
+          </div></td>
+        </tr>
+      {% else %}<tr><td colspan="6" class="text-center text-body-secondary py-4">هنوز تأمین‌کننده‌ای ثبت نشده است.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+</div>
+{% endif %}
+{% if can_edit_supplier %}
+<div class="modal fade" id="editSupplierModal" tabindex="-1"><div class="modal-dialog modal-lg"><div class="modal-content">
+  <form id="editSupplierForm" method="POST">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="modal-header"><h5 class="modal-title">ویرایش تأمین‌کننده</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body row g-3">
+      <div class="col-md-6"><label class="form-label">نام *</label><input class="form-control" name="name" id="supplier-edit-name" required></div>
+      <div class="col-md-6"><label class="form-label">تلفن</label><input class="form-control" name="phone" id="supplier-edit-phone"></div>
+      <div class="col-12"><label class="form-label">آدرس</label><input class="form-control" name="address" id="supplier-edit-address"></div>
+      <div class="col-12"><label class="form-label">توضیحات</label><textarea class="form-control" name="notes" id="supplier-edit-notes" rows="3"></textarea></div>
+    </div>
+    <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">انصراف</button><button class="btn btn-primary">ذخیره تغییرات</button></div>
+  </form>
+</div></div></div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+function editSupplier(id, name, phone, address, notes) {
+  const form = document.getElementById('editSupplierForm');
+  form.action = `/api/suppliers/${id}/update`;
+  document.getElementById('supplier-edit-name').value = name;
+  document.getElementById('supplier-edit-phone').value = phone;
+  document.getElementById('supplier-edit-address').value = address;
+  document.getElementById('supplier-edit-notes').value = notes;
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('editSupplierModal')).show();
+}
+</script>
+{% endblock %}

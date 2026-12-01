@@ -13,7 +13,7 @@ from models import (
     Column, Product, Category, ProductCategoryLink, ProductPriceHistory, InventoryMovement,
     Sale, SaleValue, SaleItem, SaleItemValue, DeletedSale,
     SaleReturn, SaleReturnItem, Customer, WalletTransaction,
-    CustomStockAlert,
+    CustomStockAlert, Supplier, StockEntry, StockEntryItem, StockEntryHistory,
 )
 from shopcrm_analytics import build_analytics_router
 from rate_limit import RateLimiter
@@ -412,6 +412,9 @@ def _sync_legacy_permission_columns(target: User, permissions: dict[str, bool]) 
     target.can_manage_products = any(permissions.get(key, False) for key in (
         "view_products", "create_product", "edit_product", "delete_product",
         "view_low_stock", "manage_stock_alerts", "view_stock_history", "bulk_price_update",
+        "view_suppliers", "create_supplier", "edit_supplier", "deactivate_supplier",
+        "view_stock_entries", "create_stock_entry", "edit_stock_entry",
+        "delete_stock_entry", "restore_stock_entry",
     ))
     target.can_view_current_columns = permissions.get("view_current_columns", False)
     target.can_view_purchase_cost = permissions.get("view_purchase_cost", False)
@@ -1370,7 +1373,7 @@ def customer_detail_page(customer_id: int, request: Request, user: User = Depend
             select(WalletTransaction).where(WalletTransaction.customer_id == customer_id)
             .order_by(desc(WalletTransaction.created_at), desc(WalletTransaction.id)).limit(250)
         ).all()
-        actors = {tx.id: (s.get(User, tx.created_by_id).username if tx.created_by_id and s.get(User, tx.created_by_id) else "—") for tx in transactions}
+        actors = {tx.id: (s.get(User, tx.created_by_id).username if tx.created_by_id and s.get(User, tx.created_by_id) else "-") for tx in transactions}
         sales = s.exec(select(Sale).where(Sale.customer_id == customer_id).order_by(desc(Sale.id)).limit(30)).all()
     return render(request, "customer_detail.html", customer=customer, balance=balance,
                   transactions=transactions, actors=actors, sales=sales)
@@ -1504,6 +1507,755 @@ async def approve_wallet_return(return_id: int, request: Request, user: User = D
     write_audit(engine, request, "wallet.return_approved", user=user, target_type="sale_return", target_id=return_id,
                 metadata_json=json.dumps({"refund_method": method}, ensure_ascii=False))
     return RedirectResponse("/wallet/returns", status_code=303)
+
+
+# Suppliers and stock entries (purchases)
+
+_STOCK_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def _stock_entry_int(raw, label: str, *, optional: bool = False) -> int | None:
+    text = str(raw if raw is not None else "").translate(_STOCK_DIGITS)
+    text = text.replace("٬", "").replace(",", "").replace(" ", "").strip()
+    if not text and optional:
+        return None
+    if not text:
+        raise HTTPException(400, f"{label} را وارد کنید")
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise HTTPException(400, f"{label} نامعتبر است") from exc
+    if value < 0:
+        raise HTTPException(400, f"{label} نمی‌تواند منفی باشد")
+    return value
+
+
+def _parse_tehran_datetime(raw, label: str, *, optional: bool = False) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text and optional:
+        return None
+    if not text:
+        raise HTTPException(400, f"{label} را مشخص کنید")
+    try:
+        value = datetime.fromisoformat(text.translate(_STOCK_DIGITS))
+    except ValueError as exc:
+        raise HTTPException(400, f"{label} نامعتبر است") from exc
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=ZoneInfo("Asia/Tehran"))
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _tehran_datetime_input(value: datetime | None) -> str:
+    value = value or utcnow()
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(ZoneInfo("Asia/Tehran")).strftime("%Y-%m-%dT%H:%M")
+
+
+def _stock_entry_snapshot(session: Session, entry: StockEntry) -> dict:
+    items = session.exec(
+        select(StockEntryItem).where(StockEntryItem.stock_entry_id == entry.id)
+        .order_by(StockEntryItem.id)
+    ).all()
+    return {
+        "supplier_id": entry.supplier_id,
+        "supplier_name": entry.supplier_name,
+        "invoice_number": entry.invoice_number,
+        "purchase_date": entry.purchase_date.isoformat() if entry.purchase_date else None,
+        "received_at": entry.received_at.isoformat() if entry.received_at else None,
+        "notes": entry.notes,
+        "is_deleted": entry.is_deleted,
+        "items": [
+            {
+                "product_id": item.product_id,
+                "product_name": item.product_name,
+                "quantity": item.quantity,
+                "unit_purchase_price": item.unit_purchase_price,
+                "unit_sale_price": item.unit_sale_price,
+                "previous_purchase_price": item.previous_purchase_price,
+                "previous_sale_price": item.previous_sale_price,
+                "purchase_price_applied": item.purchase_price_applied,
+                "sale_price_applied": item.sale_price_applied,
+            }
+            for item in items
+        ],
+    }
+
+
+def _stock_entry_history(session: Session, entry: StockEntry, action: str,
+                         user: User, snapshot: dict | None = None) -> None:
+    session.add(StockEntryHistory(
+        stock_entry_id=entry.id,
+        action=action,
+        snapshot_json=json.dumps(snapshot or _stock_entry_snapshot(session, entry), ensure_ascii=False),
+        changed_by_id=user.id,
+    ))
+
+
+def _record_stock_price_history(session: Session, product: Product,
+                                old_sale: int | None, old_purchase: int | None,
+                                user: User) -> None:
+    if old_sale != product.price or old_purchase != product.purchase_price:
+        session.add(ProductPriceHistory(
+            product_id=product.id,
+            old_price=old_sale,
+            new_price=product.price,
+            old_purchase_price=old_purchase,
+            new_purchase_price=product.purchase_price,
+            changed_by_id=user.id,
+        ))
+        product.updated_at = utcnow()
+        product.updated_by_id = user.id
+        session.add(product)
+
+
+def _rollback_stock_item_prices(session: Session, item: StockEntryItem,
+                                product: Product, user: User) -> None:
+    old_sale, old_purchase = product.price, product.purchase_price
+    if item.sale_price_applied:
+        if product.price == item.unit_sale_price:
+            product.price = item.previous_sale_price
+        else:
+            item.sale_price_applied = False
+    if item.purchase_price_applied:
+        if product.purchase_price == item.unit_purchase_price:
+            product.purchase_price = item.previous_purchase_price
+        else:
+            item.purchase_price_applied = False
+    _record_stock_price_history(session, product, old_sale, old_purchase, user)
+    session.add(item)
+
+
+def _stock_entry_form_lines(form, session: Session,
+                            allowed_inactive_product_ids: set[int] | None = None) -> list[dict]:
+    product_ids = form.getlist("product_id")
+    quantities = form.getlist("quantity")
+    purchase_prices = form.getlist("unit_purchase_price")
+    sale_prices = form.getlist("unit_sale_price")
+    if not product_ids or not (len(product_ids) == len(quantities) == len(purchase_prices) == len(sale_prices)):
+        raise HTTPException(400, "حداقل یک محصول کامل برای ورود به انبار ثبت کنید")
+    result = []
+    seen = set()
+    allowed_inactive_product_ids = allowed_inactive_product_ids or set()
+    for raw_pid, raw_qty, raw_purchase, raw_sale in zip(product_ids, quantities, purchase_prices, sale_prices):
+        pid = _stock_entry_int(raw_pid, "محصول")
+        qty = _stock_entry_int(raw_qty, "تعداد")
+        purchase_price = _stock_entry_int(raw_purchase, "قیمت خرید")
+        sale_price = _stock_entry_int(raw_sale, "قیمت فروش", optional=True)
+        if not pid or not qty or qty <= 0:
+            raise HTTPException(400, "محصول و تعداد باید معتبر باشند و تعداد بیشتر از صفر باشد")
+        if pid in seen:
+            raise HTTPException(400, "هر محصول را فقط یک بار در هر ثبت ورود اضافه کنید")
+        seen.add(pid)
+        product = session.get(Product, pid)
+        if not product or (not product.is_active and pid not in allowed_inactive_product_ids):
+            raise HTTPException(400, "یکی از محصولات انتخاب‌شده وجود ندارد یا غیرفعال است")
+        result.append({
+            "product": product,
+            "quantity": qty,
+            "unit_purchase_price": purchase_price,
+            "unit_sale_price": sale_price,
+        })
+    return result
+
+
+def _stock_entry_header(form, session: Session, current_entry: StockEntry | None = None) -> dict:
+    supplier_id = _stock_entry_int(form.get("supplier_id"), "تأمین‌کننده")
+    supplier = session.get(Supplier, supplier_id) if supplier_id else None
+    if not supplier:
+        raise HTTPException(400, "تأمین‌کننده انتخاب‌شده پیدا نشد")
+    if not supplier.is_active and not (current_entry and current_entry.supplier_id == supplier.id):
+        raise HTTPException(400, "تأمین‌کننده غیرفعال است")
+    received_at = _parse_tehran_datetime(form.get("received_at"), "تاریخ ورود به انبار")
+    purchase_date = _parse_tehran_datetime(form.get("purchase_date"), "تاریخ خرید", optional=True)
+    return {
+        "supplier_id": supplier.id,
+        "supplier_name": supplier.name,
+        "invoice_number": str(form.get("invoice_number", "")).strip()[:100] or None,
+        "purchase_date": purchase_date,
+        "received_at": received_at,
+        "notes": str(form.get("notes", "")).strip()[:3000] or None,
+    }
+
+
+def _stock_entry_history_summary(event: StockEntryHistory, can_view_cost: bool = False) -> list[str]:
+    try:
+        snapshot = json.loads(event.snapshot_json or "{}")
+    except (TypeError, ValueError):
+        return ["رویداد در تاریخچه ثبت شده است."]
+    if event.action == "created":
+        return [f"ثبت اولیه شامل {len(snapshot.get('items') or [])} قلم کالا بود."]
+    if event.action == "deleted":
+        return [f"ورود {len(snapshot.get('items') or [])} قلم کالا حذف و اثر موجودی آن برگشت داده شد."]
+    if event.action == "restored":
+        before = snapshot.get("before") or {}
+        return [f"ورود {len(before.get('items') or [])} قلم کالا بازیابی و موجودی آن دوباره اعمال شد."]
+    if event.action != "updated":
+        return ["رویداد در تاریخچه ثبت شده است."]
+
+    before, after = snapshot.get("before") or {}, snapshot.get("after") or {}
+    changes = []
+    for key, label in (("supplier_name", "تأمین‌کننده"), ("invoice_number", "شماره فاکتور"),
+                       ("purchase_date", "تاریخ خرید"), ("received_at", "تاریخ ورود"), ("notes", "توضیحات")):
+        if before.get(key) != after.get(key):
+            changes.append(f"{label} تغییر کرد.")
+    old_items = {item.get("product_id"): item for item in before.get("items") or []}
+    new_items = {item.get("product_id"): item for item in after.get("items") or []}
+    for product_id in sorted(set(old_items) | set(new_items), key=lambda x: (x is None, x)):
+        old, new = old_items.get(product_id), new_items.get(product_id)
+        label = (new or old or {}).get("product_name") or "محصول"
+        if old is None:
+            changes.append(f"{label}: به این ثبت اضافه شد.")
+        elif new is None:
+            changes.append(f"{label}: از این ثبت حذف شد.")
+        else:
+            if old.get("quantity") != new.get("quantity"):
+                changes.append(f"{label}: تعداد از {old.get('quantity')} به {new.get('quantity')} تغییر کرد.")
+            if can_view_cost and old.get("unit_purchase_price") != new.get("unit_purchase_price"):
+                changes.append(f"{label}: قیمت خرید واحد تغییر کرد.")
+            if old.get("unit_sale_price") != new.get("unit_sale_price"):
+                changes.append(f"{label}: قیمت فروش واحد تغییر کرد.")
+    return changes[:12] or ["اطلاعات ثبت بازبینی و ذخیره شد؛ تغییر محسوسی در اقلام ثبت‌شده وجود نداشت."]
+
+
+def _has_later_stock_entry(session: Session, product_id: int, entry: StockEntry) -> bool:
+    later = session.exec(
+        select(StockEntryItem.id)
+        .join(StockEntry, StockEntry.id == StockEntryItem.stock_entry_id)
+        .where(StockEntryItem.product_id == product_id,
+               StockEntry.is_deleted == False,
+               or_(StockEntry.created_at > entry.created_at,
+                   and_(StockEntry.created_at == entry.created_at, StockEntry.id > entry.id)))
+    ).first()
+    return later is not None
+
+
+def _rebase_next_stock_item_prices(session: Session, product_id: int, entry: StockEntry,
+    expected_purchase: int | None, new_previous_purchase: int | None,
+    expected_sale: int | None, new_previous_sale: int | None,
+    *, purchase_enabled: bool, sale_enabled: bool) -> None:
+    """Rebase later price snapshots, skipping deleted/non-applying receipts.
+
+A chain can contain several soft-deleted receipts between two active ones.
+Updating only the immediately following row would leave the next active
+receipt pointing at a deleted price. Walk forward until each price chain
+reaches its next active receipt that actually applied that price
+    """
+    later_rows = session.exec(
+        select(StockEntryItem, StockEntry)
+        .join(StockEntry, StockEntry.id == StockEntryItem.stock_entry_id)
+        .where(StockEntryItem.product_id == product_id,
+               or_(StockEntry.created_at > entry.created_at,
+                   and_(StockEntry.created_at == entry.created_at, StockEntry.id > entry.id)))
+        .order_by(StockEntry.created_at, StockEntry.id, StockEntryItem.id)
+    ).all()
+    for next_item, next_entry in later_rows:
+        changed = False
+        if purchase_enabled:
+            if next_item.previous_purchase_price != expected_purchase:
+                purchase_enabled = False
+            else:
+                next_item.previous_purchase_price = new_previous_purchase
+                changed = True
+                if not next_entry.is_deleted and next_item.purchase_price_applied:
+                    purchase_enabled = False
+        if sale_enabled:
+            if next_item.previous_sale_price != expected_sale:
+                sale_enabled = False
+            else:
+                next_item.previous_sale_price = new_previous_sale
+                changed = True
+                if not next_entry.is_deleted and next_item.sale_price_applied:
+                    sale_enabled = False
+        if changed:
+            session.add(next_item)
+        if not purchase_enabled and not sale_enabled:
+            break
+
+
+@app.get("/suppliers", response_class=HTMLResponse)
+def suppliers_page(request: Request, user: User = Depends(require_any_permission(
+    "view_suppliers", "create_supplier", "edit_supplier", "deactivate_supplier"
+))):
+    with Session(engine) as s:
+        suppliers = s.exec(select(Supplier).order_by(Supplier.is_active.desc(), Supplier.name, Supplier.id)).all()
+    return render(request, "suppliers.html", suppliers=suppliers,
+                  can_view_suppliers=user.has_permission("view_suppliers"),
+                  can_create_supplier=user.has_permission("create_supplier"),
+                  can_edit_supplier=user.has_permission("edit_supplier"),
+                  can_deactivate_supplier=user.has_permission("deactivate_supplier"))
+
+
+@app.post("/api/suppliers/add")
+async def add_supplier(request: Request, user: User = Depends(require_permission("create_supplier"))):
+    form = await request.form()
+    verify_csrf(request, str(form.get("csrf_token", "")))
+    name = str(form.get("name", "")).strip()[:180]
+    if not name:
+        raise HTTPException(400, "نام تأمین‌کننده الزامی است")
+    with Session(engine) as s:
+        supplier = Supplier(
+            name=name,
+            phone=str(form.get("phone", "")).strip()[:60] or None,
+            address=str(form.get("address", "")).strip()[:1500] or None,
+            notes=str(form.get("notes", "")).strip()[:3000] or None,
+            created_by_id=user.id,
+            updated_by_id=user.id,
+        )
+        s.add(supplier)
+        s.commit()
+        supplier_id = supplier.id
+    write_audit(engine, request, "supplier.create", user=user, target_type="supplier", target_id=supplier_id,
+                metadata_json=json.dumps({"name": name}, ensure_ascii=False))
+    return RedirectResponse("/suppliers", status_code=303)
+
+
+@app.post("/api/suppliers/{supplier_id}/update")
+async def update_supplier(supplier_id: int, request: Request, user: User = Depends(require_permission("edit_supplier"))):
+    form = await request.form()
+    verify_csrf(request, str(form.get("csrf_token", "")))
+    name = str(form.get("name", "")).strip()[:180]
+    if not name:
+        raise HTTPException(400, "نام تأمین‌کننده الزامی است")
+    with Session(engine) as s:
+        supplier = s.get(Supplier, supplier_id)
+        if not supplier:
+            raise HTTPException(404, "تأمین‌کننده پیدا نشد")
+        supplier.name = name
+        supplier.phone = str(form.get("phone", "")).strip()[:60] or None
+        supplier.address = str(form.get("address", "")).strip()[:1500] or None
+        supplier.notes = str(form.get("notes", "")).strip()[:3000] or None
+        supplier.updated_at = utcnow()
+        supplier.updated_by_id = user.id
+        s.add(supplier)
+        s.commit()
+    write_audit(engine, request, "supplier.update", user=user, target_type="supplier", target_id=supplier_id,
+                metadata_json=json.dumps({"name": name}, ensure_ascii=False))
+    return RedirectResponse("/suppliers", status_code=303)
+
+
+@app.post("/api/suppliers/{supplier_id}/toggle-active")
+async def toggle_supplier_active(supplier_id: int, request: Request,
+                                 user: User = Depends(require_permission("deactivate_supplier"))):
+    form = await request.form()
+    verify_csrf(request, str(form.get("csrf_token", "")))
+    with Session(engine) as s:
+        supplier = s.get(Supplier, supplier_id)
+        if not supplier:
+            raise HTTPException(404, "تأمین‌کننده پیدا نشد")
+        supplier.is_active = not supplier.is_active
+        supplier.updated_at = utcnow()
+        supplier.updated_by_id = user.id
+        s.add(supplier)
+        s.commit()
+        new_state = supplier.is_active
+    write_audit(engine, request, "supplier.activate" if new_state else "supplier.deactivate",
+                user=user, target_type="supplier", target_id=supplier_id)
+    return RedirectResponse("/suppliers", status_code=303)
+
+
+@app.get("/stock-entries", response_class=HTMLResponse)
+def stock_entries_page(request: Request, supplier_id: int | None = None,
+                       user: User = Depends(require_any_permission(
+                           "view_stock_entries", "create_stock_entry", "edit_stock_entry",
+                           "delete_stock_entry", "restore_stock_entry"
+                       ))):
+    entries, counts, totals = [], {}, {}
+    can_list_entries = any(user.has_permission(key) for key in (
+        "view_stock_entries", "edit_stock_entry", "delete_stock_entry", "restore_stock_entry"
+    ))
+    selected_supplier = None
+    if can_list_entries:
+        with Session(engine) as s:
+            suppliers = s.exec(select(Supplier).order_by(Supplier.name)).all()
+            query = select(StockEntry)
+            if supplier_id:
+                selected_supplier = s.get(Supplier, supplier_id)
+                query = query.where(StockEntry.supplier_id == supplier_id)
+            entries = s.exec(query.order_by(desc(StockEntry.received_at), desc(StockEntry.id))).all()
+            for entry in entries:
+                rows = s.exec(select(StockEntryItem).where(StockEntryItem.stock_entry_id == entry.id)).all()
+                counts[entry.id] = len(rows)
+                totals[entry.id] = sum(int(row.quantity or 0) * int(row.unit_purchase_price or 0) for row in rows)
+    else:
+        suppliers = []
+    return render(request, "stock_entries.html", entries=entries, item_counts=counts, totals=totals,
+                  suppliers=suppliers, selected_supplier_id=supplier_id,
+                  selected_supplier=selected_supplier,
+                  can_view_stock_entries=can_list_entries,
+                  can_create_stock_entry=user.has_permission("create_stock_entry"),
+                  can_edit_stock_entry=user.has_permission("edit_stock_entry"),
+                  can_delete_stock_entry=user.has_permission("delete_stock_entry"),
+                  can_restore_stock_entry=user.has_permission("restore_stock_entry"),
+                  can_view_purchase_cost=user.has_permission("view_purchase_cost"),
+                  format_tehran=format_jalali_tehran)
+
+
+@app.get("/stock-entries/new", response_class=HTMLResponse)
+def new_stock_entry_page(request: Request, user: User = Depends(require_permission("create_stock_entry"))):
+    with Session(engine) as s:
+        suppliers = s.exec(select(Supplier).where(Supplier.is_active == True).order_by(Supplier.name)).all()
+        products = s.exec(select(Product).where(Product.is_active == True).order_by(Product.name)).all()
+        categories = s.exec(select(Category).order_by(Category.name)).all()
+    return render(request, "stock_entry_form.html", entry=None, entry_items=[], suppliers=suppliers,
+                  products=products, categories=categories, is_edit=False,
+                  received_at_input=_tehran_datetime_input(utcnow()), purchase_date_input="",
+                  can_create_product=user.has_permission("create_product"),
+                  can_view_purchase_cost=True)
+
+
+@app.get("/stock-entries/{entry_id}/edit", response_class=HTMLResponse)
+def edit_stock_entry_page(entry_id: int, request: Request,
+                          user: User = Depends(require_permission("edit_stock_entry"))):
+    with Session(engine) as s:
+        entry = s.get(StockEntry, entry_id)
+        if not entry or entry.is_deleted:
+            raise HTTPException(404, "ورود کالا پیدا نشد یا حذف شده است")
+        suppliers = s.exec(select(Supplier).where(Supplier.is_active == True).order_by(Supplier.name)).all()
+        current_supplier = s.get(Supplier, entry.supplier_id)
+        if current_supplier and current_supplier not in suppliers:
+            suppliers.append(current_supplier)
+        products = s.exec(select(Product).where(Product.is_active == True).order_by(Product.name)).all()
+        existing_product_ids = {row.product_id for row in s.exec(
+            select(StockEntryItem).where(StockEntryItem.stock_entry_id == entry.id)
+        ).all()}
+        for pid in existing_product_ids:
+            product = s.get(Product, pid)
+            if product and product not in products:
+                products.append(product)
+        categories = s.exec(select(Category).order_by(Category.name)).all()
+        entry_items = s.exec(select(StockEntryItem).where(StockEntryItem.stock_entry_id == entry.id).order_by(StockEntryItem.id)).all()
+    return render(request, "stock_entry_form.html", entry=entry, entry_items=entry_items,
+                  suppliers=suppliers, products=products, categories=categories, is_edit=True,
+                  received_at_input=_tehran_datetime_input(entry.received_at),
+                  purchase_date_input=_tehran_datetime_input(entry.purchase_date) if entry.purchase_date else "",
+                  can_create_product=user.has_permission("create_product"),
+                  can_view_purchase_cost=True)
+
+
+@app.post("/api/stock-entry/products/add")
+async def add_product_from_stock_entry(request: Request,
+                                       user: User = Depends(require_permission("create_stock_entry"))):
+    if not user.has_permission("create_product"):
+        raise HTTPException(403, "دسترسی افزودن محصول را ندارید")
+    verify_csrf_header(request)
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(400, "اطلاعات محصول نامعتبر است") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "ساختار اطلاعات محصول نامعتبر است")
+    name = str(payload.get("name", "")).strip()[:180]
+    if not name:
+        raise HTTPException(400, "نام محصول الزامی است")
+    price = _stock_entry_int(payload.get("price"), "قیمت فروش", optional=True)
+    purchase_price = _stock_entry_int(payload.get("purchase_price"), "قیمت خرید", optional=True)
+    threshold = _stock_entry_int(payload.get("low_stock_threshold", 0), "حد هشدار") or 0
+    raw_categories = payload.get("category_ids") or []
+    try:
+        category_ids = sorted({int(value) for value in raw_categories})
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(400, "دسته‌بندی انتخاب‌شده نامعتبر است") from exc
+    with Session(engine) as s:
+        if s.exec(select(Product).where(Product.name == name)).first():
+            raise HTTPException(400, f"محصول «{name}» قبلاً وجود دارد؛ از فهرست انتخابش کنید")
+        _validate_category_ids(s, category_ids)
+        product = Product(name=name, price=price, purchase_price=purchase_price,
+                          stock_quantity=0, low_stock_threshold=threshold,
+                          is_active=True, created_by_id=user.id, updated_by_id=user.id)
+        s.add(product)
+        s.flush()
+        _replace_product_categories(s, product.id, category_ids)
+        s.commit()
+        response_data = {"id": product.id, "name": product.name, "price": product.price,
+                         "purchase_price": product.purchase_price, "stock_quantity": 0}
+    write_audit(engine, request, "product.create_from_stock_entry", user=user,
+                target_type="product", target_id=response_data["id"],
+                metadata_json=json.dumps({"name": name}, ensure_ascii=False))
+    return response_data
+
+
+@app.post("/api/stock-entries/add")
+async def add_stock_entry(request: Request, user: User = Depends(require_permission("create_stock_entry"))):
+    form = await request.form()
+    verify_csrf(request, str(form.get("csrf_token", "")))
+    with Session(engine) as s:
+        header = _stock_entry_header(form, s)
+        lines = _stock_entry_form_lines(form, s)
+        entry = StockEntry(**header, created_by_id=user.id, updated_by_id=user.id)
+        s.add(entry)
+        s.flush()
+        for line in lines:
+            product = line["product"]
+            old_sale, old_purchase = product.price, product.purchase_price
+            product.price = line["unit_sale_price"]
+            product.purchase_price = line["unit_purchase_price"]
+            product.stock_quantity += line["quantity"]
+            product.updated_at = utcnow()
+            product.updated_by_id = user.id
+            s.add(product)
+            _record_stock_price_history(s, product, old_sale, old_purchase, user)
+            s.add(StockEntryItem(
+                stock_entry_id=entry.id, product_id=product.id, product_name=product.name,
+                quantity=line["quantity"], unit_purchase_price=line["unit_purchase_price"],
+                unit_sale_price=line["unit_sale_price"], previous_purchase_price=old_purchase,
+                previous_sale_price=old_sale, purchase_price_applied=True, sale_price_applied=True,
+            ))
+            s.add(InventoryMovement(
+                product_id=product.id, quantity_change=line["quantity"], reason="stock_entry",
+                reference_type="stock_entry", reference_id=entry.id,
+                note=f"ورود کالا از {entry.supplier_name}", created_by_id=user.id,
+            ))
+        _stock_entry_history(s, entry, "created", user)
+        s.commit()
+        entry_id = entry.id
+    write_audit(engine, request, "stock_entry.create", user=user, target_type="stock_entry", target_id=entry_id,
+                metadata_json=json.dumps({"supplier": header["supplier_name"], "items": len(lines)}, ensure_ascii=False))
+    return RedirectResponse(f"/stock-entries/{entry_id}", status_code=303)
+
+
+@app.post("/api/stock-entries/{entry_id}/update")
+async def update_stock_entry(entry_id: int, request: Request,
+                             user: User = Depends(require_permission("edit_stock_entry"))):
+    form = await request.form()
+    verify_csrf(request, str(form.get("csrf_token", "")))
+    with Session(engine) as s:
+        entry = s.get(StockEntry, entry_id)
+        if not entry or entry.is_deleted:
+            raise HTTPException(404, "ورود کالا پیدا نشد یا حذف شده است")
+        before = _stock_entry_snapshot(s, entry)
+        header = _stock_entry_header(form, s, current_entry=entry)
+        old_items = s.exec(select(StockEntryItem).where(StockEntryItem.stock_entry_id == entry.id)).all()
+        allowed_inactive_product_ids = {item.product_id for item in old_items}
+        lines = _stock_entry_form_lines(form, s, allowed_inactive_product_ids)
+        old_by_product = {item.product_id: item for item in old_items}
+        new_by_product = {line["product"].id: line for line in lines}
+
+        for pid in set(old_by_product) | set(new_by_product):
+            product = s.get(Product, pid)
+            if not product:
+                raise HTTPException(400, "یکی از محصولات این ورود کالا دیگر در سیستم وجود ندارد")
+            old_item = old_by_product.get(pid)
+            new_line = new_by_product.get(pid)
+            old_qty = old_item.quantity if old_item else 0
+            new_qty = new_line["quantity"] if new_line else 0
+            stock_delta = new_qty - old_qty
+            if stock_delta:
+                product.stock_quantity += stock_delta
+                product.updated_at = utcnow()
+                product.updated_by_id = user.id
+                s.add(product)
+                s.add(InventoryMovement(
+                    product_id=pid, quantity_change=stock_delta, reason="stock_entry_edit",
+                    reference_type="stock_entry", reference_id=entry.id,
+                    note="اصلاح تعداد کالای ورودشده", created_by_id=user.id,
+                ))
+
+            if old_item and not new_line:
+                _rebase_next_stock_item_prices(
+                    s, pid, entry,
+                    old_item.unit_purchase_price, old_item.previous_purchase_price,
+                    old_item.unit_sale_price, old_item.previous_sale_price,
+                    purchase_enabled=old_item.purchase_price_applied,
+                    sale_enabled=old_item.sale_price_applied,
+                )
+                if not _has_later_stock_entry(s, pid, entry):
+                    _rollback_stock_item_prices(s, old_item, product, user)
+                s.delete(old_item)
+                continue
+
+            if old_item and new_line:
+                old_sale, old_purchase = product.price, product.purchase_price
+                later_receipt = _has_later_stock_entry(s, pid, entry)
+                if old_item.purchase_price_applied and old_item.unit_purchase_price != new_line["unit_purchase_price"]:
+                    _rebase_next_stock_item_prices(
+                        s, pid, entry, old_item.unit_purchase_price, new_line["unit_purchase_price"],
+                        old_item.unit_sale_price, old_item.unit_sale_price,
+                        purchase_enabled=True, sale_enabled=False,
+                    )
+                if old_item.sale_price_applied and old_item.unit_sale_price != new_line["unit_sale_price"]:
+                    _rebase_next_stock_item_prices(
+                        s, pid, entry, old_item.unit_purchase_price, old_item.unit_purchase_price,
+                        old_item.unit_sale_price, new_line["unit_sale_price"],
+                        purchase_enabled=False, sale_enabled=True,
+                    )
+                sale_owned = (not later_receipt and old_item.sale_price_applied
+                              and product.price == old_item.unit_sale_price)
+                purchase_owned = (not later_receipt and old_item.purchase_price_applied
+                                  and product.purchase_price == old_item.unit_purchase_price)
+                if sale_owned:
+                    product.price = new_line["unit_sale_price"]
+                if purchase_owned:
+                    product.purchase_price = new_line["unit_purchase_price"]
+                _record_stock_price_history(s, product, old_sale, old_purchase, user)
+                old_item.product_name = product.name
+                old_item.quantity = new_line["quantity"]
+                old_item.unit_purchase_price = new_line["unit_purchase_price"]
+                old_item.unit_sale_price = new_line["unit_sale_price"]
+                old_item.purchase_price_applied = (old_item.purchase_price_applied if later_receipt else purchase_owned)
+                old_item.sale_price_applied = (old_item.sale_price_applied if later_receipt else sale_owned)
+                old_item.previous_purchase_price = old_item.previous_purchase_price if old_item.purchase_price_applied else product.purchase_price
+                old_item.previous_sale_price = old_item.previous_sale_price if old_item.sale_price_applied else product.price
+                s.add(old_item)
+            elif new_line:
+                # Editing an older receipt must not overwrite prices set by a later receipt
+                later_receipt = _has_later_stock_entry(s, pid, entry)
+                old_sale, old_purchase = product.price, product.purchase_price
+                if not later_receipt:
+                    product.price = new_line["unit_sale_price"]
+                    product.purchase_price = new_line["unit_purchase_price"]
+                _record_stock_price_history(s, product, old_sale, old_purchase, user)
+                s.add(StockEntryItem(
+                    stock_entry_id=entry.id, product_id=product.id, product_name=product.name,
+                    quantity=new_line["quantity"], unit_purchase_price=new_line["unit_purchase_price"],
+                    unit_sale_price=new_line["unit_sale_price"], previous_purchase_price=old_purchase,
+                    previous_sale_price=old_sale, purchase_price_applied=not later_receipt,
+                    sale_price_applied=not later_receipt,
+                ))
+
+        for key, value in header.items():
+            setattr(entry, key, value)
+        entry.updated_at = utcnow()
+        entry.updated_by_id = user.id
+        s.add(entry)
+        after = _stock_entry_snapshot(s, entry)
+        _stock_entry_history(s, entry, "updated", user, {"before": before, "after": after})
+        s.commit()
+    write_audit(engine, request, "stock_entry.update", user=user, target_type="stock_entry", target_id=entry_id)
+    return RedirectResponse(f"/stock-entries/{entry_id}", status_code=303)
+
+
+@app.post("/api/stock-entries/{entry_id}/delete")
+async def delete_stock_entry(entry_id: int, request: Request,
+                             user: User = Depends(require_permission("delete_stock_entry"))):
+    form = await request.form()
+    verify_csrf(request, str(form.get("csrf_token", "")))
+    with Session(engine) as s:
+        entry = s.get(StockEntry, entry_id)
+        if not entry or entry.is_deleted:
+            raise HTTPException(404, "ورود کالا پیدا نشد یا قبلاً حذف شده است")
+        before = _stock_entry_snapshot(s, entry)
+        items = s.exec(select(StockEntryItem).where(StockEntryItem.stock_entry_id == entry.id)).all()
+        for item in items:
+            product = s.get(Product, item.product_id)
+            if not product:
+                continue
+            product.stock_quantity -= item.quantity
+            product.updated_at = utcnow()
+            product.updated_by_id = user.id
+            s.add(product)
+            s.add(InventoryMovement(
+                product_id=product.id, quantity_change=-item.quantity, reason="stock_entry_delete",
+                reference_type="stock_entry", reference_id=entry.id,
+                note="حذف ورود کالا از انبار", created_by_id=user.id,
+            ))
+            _rebase_next_stock_item_prices(
+                s, product.id, entry,
+                item.unit_purchase_price, item.previous_purchase_price,
+                item.unit_sale_price, item.previous_sale_price,
+                purchase_enabled=item.purchase_price_applied,
+                sale_enabled=item.sale_price_applied,
+            )
+            if not _has_later_stock_entry(s, product.id, entry):
+                _rollback_stock_item_prices(s, item, product, user)
+        entry.is_deleted = True
+        entry.updated_at = utcnow()
+        entry.updated_by_id = user.id
+        s.add(entry)
+        _stock_entry_history(s, entry, "deleted", user, before)
+        s.commit()
+    write_audit(engine, request, "stock_entry.delete", user=user, target_type="stock_entry", target_id=entry_id)
+    return RedirectResponse(f"/stock-entries/{entry_id}", status_code=303)
+
+
+@app.post("/api/stock-entries/{entry_id}/restore")
+async def restore_stock_entry(entry_id: int, request: Request,
+                              user: User = Depends(require_permission("restore_stock_entry"))):
+    form = await request.form()
+    verify_csrf(request, str(form.get("csrf_token", "")))
+    with Session(engine) as s:
+        entry = s.get(StockEntry, entry_id)
+        if not entry or not entry.is_deleted:
+            raise HTTPException(404, "ورود کالای حذف‌شده پیدا نشد")
+        before = _stock_entry_snapshot(s, entry)
+        items = s.exec(select(StockEntryItem).where(StockEntryItem.stock_entry_id == entry.id)).all()
+        for item in items:
+            product = s.get(Product, item.product_id)
+            if not product:
+                continue
+            product.stock_quantity += item.quantity
+            product.updated_at = utcnow()
+            product.updated_by_id = user.id
+            old_sale, old_purchase = product.price, product.purchase_price
+            _rebase_next_stock_item_prices(
+                s, product.id, entry,
+                item.previous_purchase_price, item.unit_purchase_price,
+                item.previous_sale_price, item.unit_sale_price,
+                purchase_enabled=item.purchase_price_applied,
+                sale_enabled=item.sale_price_applied,
+            )
+            later_receipt = _has_later_stock_entry(s, product.id, entry)
+            if not later_receipt and item.sale_price_applied and product.price == item.previous_sale_price:
+                product.price = item.unit_sale_price
+            elif not later_receipt:
+                item.sale_price_applied = False
+            if not later_receipt and item.purchase_price_applied and product.purchase_price == item.previous_purchase_price:
+                product.purchase_price = item.unit_purchase_price
+            elif not later_receipt:
+                item.purchase_price_applied = False
+            _record_stock_price_history(s, product, old_sale, old_purchase, user)
+            s.add(product)
+            s.add(item)
+            s.add(InventoryMovement(
+                product_id=product.id, quantity_change=item.quantity, reason="stock_entry_restore",
+                reference_type="stock_entry", reference_id=entry.id,
+                note="بازیابی ورود کالای حذف‌شده", created_by_id=user.id,
+            ))
+        entry.is_deleted = False
+        entry.updated_at = utcnow()
+        entry.updated_by_id = user.id
+        s.add(entry)
+        after = _stock_entry_snapshot(s, entry)
+        _stock_entry_history(s, entry, "restored", user, {"before": before, "after": after})
+        s.commit()
+    write_audit(engine, request, "stock_entry.restore", user=user, target_type="stock_entry", target_id=entry_id)
+    return RedirectResponse(f"/stock-entries/{entry_id}", status_code=303)
+
+
+@app.get("/stock-entries/{entry_id}", response_class=HTMLResponse)
+def stock_entry_detail_page(entry_id: int, request: Request,
+                            user: User = Depends(require_any_permission(
+                                "view_stock_entries", "create_stock_entry", "edit_stock_entry",
+                                "delete_stock_entry", "restore_stock_entry"))):
+    with Session(engine) as s:
+        entry = s.get(StockEntry, entry_id)
+        if not entry:
+            raise HTTPException(404, "ورود کالا پیدا نشد")
+        can_manage_or_view_all = any(user.has_permission(key) for key in (
+            "view_stock_entries", "edit_stock_entry", "delete_stock_entry", "restore_stock_entry"
+        ))
+        if not can_manage_or_view_all and entry.created_by_id != user.id:
+            raise HTTPException(403, "برای مشاهده این ورود کالا دسترسی ندارید")
+        items = s.exec(select(StockEntryItem).where(StockEntryItem.stock_entry_id == entry.id).order_by(StockEntryItem.id)).all()
+        history = s.exec(select(StockEntryHistory).where(StockEntryHistory.stock_entry_id == entry.id)
+                         .order_by(desc(StockEntryHistory.created_at), desc(StockEntryHistory.id))).all()
+        actors = {}
+        history_summaries = {}
+        can_view_cost = (user.has_permission("view_purchase_cost")
+                         or user.has_permission("create_stock_entry")
+                         or user.has_permission("edit_stock_entry"))
+        for event in history:
+            actor = s.get(User, event.changed_by_id) if event.changed_by_id else None
+            actors[event.id] = (actor.full_name or actor.username) if actor else "-"
+            history_summaries[event.id] = _stock_entry_history_summary(event, can_view_cost)
+    return render(request, "stock_entry_detail.html", entry=entry, items=items, history=history,
+                  history_actors=actors, history_summaries=history_summaries,
+                  total=sum(item.quantity * item.unit_purchase_price for item in items),
+                  can_view_purchase_cost=can_view_cost,
+                  can_edit_stock_entry=user.has_permission("edit_stock_entry"),
+                  can_delete_stock_entry=user.has_permission("delete_stock_entry"),
+                  can_restore_stock_entry=user.has_permission("restore_stock_entry"),
+                  format_tehran=format_jalali_tehran)
 
 
 # Admin page
@@ -2181,7 +2933,7 @@ def sale_returns_page(sale_id: int, request: Request,
                 "note": ret.note,
                 "refund_method": ret.refund_method,
                 "approved_at": ret.approved_at,
-                "actor": actor.username if actor else "—",
+                "actor": actor.username if actor else "-",
                 "items": details,
             })
     return render(request, "sale_returns.html", sale=sale, item_rows=item_rows,
@@ -3808,9 +4560,9 @@ def owner_users(request: Request, user: User = Depends(require_permission("manag
                 display_name = parent.full_name or parent.username
                 parent_labels[account.id] = f"{display_name} (@{parent.username})"
             else:
-                parent_labels[account.id] = f"والد حذف‌شده (شناسه {account.parent_user_id})"
+                parent_labels[account.id] = f"زیرمجموعه حذف‌شده (شناسه {account.parent_user_id})"
         else:
-            parent_labels[account.id] = "بدون والد مشخص"
+            parent_labels[account.id] = "بدون زیرمجموعه مشخص"
 
     permission_summaries = {
         account.id: [label for key, label in ((k, PERMISSION_LABELS.get(k, k)) for k in PERMISSION_KEYS)

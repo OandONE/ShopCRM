@@ -200,6 +200,63 @@ class InventoryMovement(SQLModel, table=True):
     created_at: NaiveDatetime = Field(default_factory=utcnow_naive, index=True)
 
 
+# Suppliers and stock entries (purchases)
+
+class Supplier(SQLModel, table=True):
+    id: int = Field(default=None, primary_key=True)
+    name: str = Field(index=True, max_length=180)
+    phone: Optional[str] = Field(default=None, max_length=60)
+    address: Optional[str] = None
+    notes: Optional[str] = None
+    is_active: bool = Field(default=True, index=True)
+    created_by_id: Optional[int] = Field(default=None, foreign_key="user.id")
+    updated_by_id: Optional[int] = Field(default=None, foreign_key="user.id")
+    created_at: NaiveDatetime = Field(default_factory=utcnow_naive, index=True)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow_naive)
+
+
+class StockEntry(SQLModel, table=True):
+    """A supplier purchase/stock receipt; soft-deleted for safe restoration"""
+    id: int = Field(default=None, primary_key=True)
+    supplier_id: int = Field(foreign_key="supplier.id", index=True)
+    supplier_name: str = Field(default="")  # immutable display snapshot
+    invoice_number: Optional[str] = Field(default=None, max_length=100)
+    purchase_date: Optional[NaiveDatetime] = None
+    received_at: NaiveDatetime = Field(default_factory=utcnow_naive, index=True)
+    notes: Optional[str] = None
+    is_deleted: bool = Field(default=False, index=True)
+    created_by_id: Optional[int] = Field(default=None, foreign_key="user.id")
+    updated_by_id: Optional[int] = Field(default=None, foreign_key="user.id")
+    created_at: NaiveDatetime = Field(default_factory=utcnow_naive, index=True)
+    updated_at: NaiveDatetime = Field(default_factory=utcnow_naive)
+
+
+class StockEntryItem(SQLModel, table=True):
+    """Product line and the price state this entry applied to the product"""
+    __table_args__ = (UniqueConstraint("stock_entry_id", "product_id", name="uq_stock_entry_product"),)
+
+    id: int = Field(default=None, primary_key=True)
+    stock_entry_id: int = Field(foreign_key="stockentry.id", index=True)
+    product_id: int = Field(foreign_key="product.id", index=True)
+    product_name: str = Field(default="")  # immutable display snapshot
+    quantity: int
+    unit_purchase_price: int
+    unit_sale_price: Optional[int] = None
+    previous_purchase_price: Optional[int] = None
+    previous_sale_price: Optional[int] = None
+    purchase_price_applied: bool = True
+    sale_price_applied: bool = True
+
+
+class StockEntryHistory(SQLModel, table=True):
+    id: int = Field(default=None, primary_key=True)
+    stock_entry_id: int = Field(foreign_key="stockentry.id", index=True)
+    action: str = Field(index=True)  # created | updated | deleted | restored
+    snapshot_json: Optional[str] = None
+    changed_by_id: Optional[int] = Field(default=None, foreign_key="user.id")
+    created_at: NaiveDatetime = Field(default_factory=utcnow_naive, index=True)
+
+
 # Columns (by scope)
 
 class Column(SQLModel, table=True):

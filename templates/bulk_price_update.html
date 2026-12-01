@@ -84,9 +84,9 @@
   </div>
   <div class="card-body">
     <div class="row g-3 mb-3">
-      <div class="col-12 col-md-4"><div class="border rounded p-3 h-100"><div class="small text-body-secondary">مجموع قیمت فعلی محصولات انتخاب‌شده</div><strong id="preview-total-before" class="fs-5">—</strong></div></div>
-      <div class="col-12 col-md-4"><div class="border rounded p-3 h-100"><div class="small text-body-secondary">مجموع قیمت پس از تغییر</div><strong id="preview-total-after" class="fs-5">—</strong></div></div>
-      <div class="col-12 col-md-4"><div class="border rounded p-3 h-100"><div class="small text-body-secondary">میزان تغییر مجموع</div><strong id="preview-total-delta" class="fs-5">—</strong></div></div>
+      <div class="col-12 col-md-4"><div class="border rounded p-3 h-100"><div class="small text-body-secondary">مجموع قیمت فعلی محصولات انتخاب‌شده</div><strong id="preview-total-before" class="fs-5">-</strong></div></div>
+      <div class="col-12 col-md-4"><div class="border rounded p-3 h-100"><div class="small text-body-secondary">مجموع قیمت پس از تغییر</div><strong id="preview-total-after" class="fs-5">-</strong></div></div>
+      <div class="col-12 col-md-4"><div class="border rounded p-3 h-100"><div class="small text-body-secondary">میزان تغییر مجموع</div><strong id="preview-total-delta" class="fs-5">-</strong></div></div>
     </div>
     <div id="preview-limit-note" class="small text-body-secondary mb-2"></div>
     <div class="table-responsive">
@@ -123,12 +123,12 @@
               {% elif operation.status == 'partially_rolled_back' %}<span class="badge text-bg-warning">{{ operation.rolled_back_count }} از {{ operation.matched_count }}</span>
               {% else %}<span class="badge text-bg-success">اعمال‌شده</span>{% endif %}
             </td>
-            <td><code>{{ operation_users.get(operation.id, '—') }}</code></td>
+            <td><code>{{ operation_users.get(operation.id, '-') }}</code></td>
             <td class="small text-body-secondary" data-timestamp="{{ operation.created_at.isoformat() }}"></td>
             <td class="text-center">
               {% if operation.status != 'rolled_back' and (operation.target_field != 'purchase_price' or can_view_purchase_cost) %}
               <button type="button" class="btn btn-sm btn-outline-danger" data-rollback="{{ operation.id }}" title="بازگردانی امن این عملیات"><i class="bi bi-arrow-counterclockwise"></i> بازگردانی</button>
-              {% else %}<span class="text-body-secondary small">—</span>{% endif %}
+              {% else %}<span class="text-body-secondary small">-</span>{% endif %}
             </td>
           </tr>
           {% else %}

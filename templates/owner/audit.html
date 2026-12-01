@@ -16,7 +16,7 @@
       <div class="col-md-4">
         <label class="form-label small">نوع عملیات</label>
         <select class="form-select" name="action">
-          <option value="">— همه —</option>
+          <option value="">- همه -</option>
           {% for a in actions %}
           <option value="{{ a }}" title="کد داخلی: {{ a }}" {% if a == action %}selected{% endif %}>{{ action_labels.get(a, 'عملیات ثبت‌شده') }}</option>
           {% endfor %}
@@ -60,7 +60,7 @@
               {% if log.target_type %}
                 <small>{{ log_target_labels.get(log.id, 'مورد مرتبط') }}{% if log.target_id %} #{{ log.target_id }}{% endif %}</small>
               {% else %}
-                <small class="text-muted">—</small>
+                <small class="text-muted">-</small>
               {% endif %}
             </td>
             <td>
@@ -70,7 +70,7 @@
                 <i class="bi bi-x-circle-fill text-danger" title="{{ log.error_message or '' }}"></i>
               {% endif %}
             </td>
-            <td><small dir="ltr">{{ log.ip_address or '—' }}</small></td>
+            <td><small dir="ltr">{{ log.ip_address or '-' }}</small></td>
           </tr>
           {% else %}
           <tr><td colspan="6" class="text-center text-body-secondary py-4">هیچ رویدادی ثبت نشده</td></tr>
