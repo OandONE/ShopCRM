@@ -1,7 +1,13 @@
 {% extends "base.html" %}
 {% block title %}گزارش - ShopCRM{% endblock %}
 {% block content %}
-<h2 class="h3 mb-4"><i class="bi bi-graph-up-arrow"></i> گزارش‌ها</h2>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <h2 class="h3 mb-0"><i class="bi bi-graph-up-arrow"></i> گزارش‌ها</h2>
+  <div class="d-flex flex-wrap gap-2">
+    <button type="button" class="btn btn-outline-success" onclick="downloadReport('csv')"><i class="bi bi-filetype-csv"></i> خروجی CSV</button>
+    <button type="button" class="btn btn-success" onclick="downloadReport('xlsx')"><i class="bi bi-file-earmark-excel"></i> خروجی Excel</button>
+  </div>
+</div>
 
 <div class="row g-3 mb-4">
   <div class="col-md-3">
@@ -73,6 +79,24 @@ const PALETTE = [
 
 function colorFor(index) {
   return PALETTE[index % PALETTE.length];
+}
+
+async function downloadReport(format) {
+  try {
+    const response = await fetch(`/api/reports/export/${format}`);
+    if (!response.ok) throw new Error(`خطای دریافت خروجی (${response.status})`);
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `reports-${new Date().toISOString().slice(0,10)}.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    alert(error.message || 'دریافت خروجی ناموفق بود.');
+  }
 }
 
 function makeGradient(ctx, color) {

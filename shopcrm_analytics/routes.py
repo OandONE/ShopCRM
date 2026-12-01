@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, Response
 from sqlmodel import Session, select
 
 from models import SavedAnalysis, User
+from export_utils import export_response, export_workbook_response
 from .engine import (
     AnalyticsValidationError,
     get_field_catalog,
@@ -41,7 +42,7 @@ def build_analytics_router(*, engine, render, require_permission, verify_csrf_he
                 can_view_purchase_cost=user.has_permission("view_purchase_cost"),
             )
 
-    def _run(body: dict, user: User) -> dict:
+    def _run(body: dict, user: User, *, include_all_groups: bool = False) -> dict:
         config = body.get("config", body) if isinstance(body, dict) else body
         try:
             with Session(engine) as session:
@@ -49,6 +50,7 @@ def build_analytics_router(*, engine, render, require_permission, verify_csrf_he
                     session,
                     config,
                     can_view_purchase_cost=user.has_permission("view_purchase_cost"),
+                    include_all_groups=include_all_groups,
                 )
         except AnalyticsValidationError as exc:
             raise HTTPException(400, str(exc))
@@ -70,7 +72,77 @@ def build_analytics_router(*, engine, render, require_permission, verify_csrf_he
             body = await request.json()
         except Exception:
             raise HTTPException(400, "بدنهٔ درخواست JSON معتبر نیست")
-        return _json_response(_run(body, user), download=True)
+        return _json_response(_run(body, user, include_all_groups=True), download=True)
+
+    def _analysis_export_tables(result: dict):
+        current = result.get("current") or {}
+        comparison = result.get("comparison") or {}
+        current_rows = current.get("rows") or []
+        comparison_rows = comparison.get("rows") or []
+        current_values = {str(row.get("label", "")): row.get("value") for row in current_rows}
+        comparison_values = {str(row.get("label", "")): row.get("value") for row in comparison_rows}
+        labels = list(current_values)
+        labels.extend(label for label in comparison_values if label not in current_values)
+        detail_headers = ["گروه", "مقدار بازهٔ فعلی"]
+        if result.get("comparison"):
+            detail_headers.append("مقدار بازهٔ مقایسه")
+        detail_rows = []
+        for label in labels:
+            row = [label, current_values.get(label)]
+            if result.get("comparison"):
+                row.append(comparison_values.get(label))
+            detail_rows.append(row)
+
+        metric_label = (result.get("metric") or {}).get("label", "")
+        config = result.get("config") or {}
+        summary_rows = [
+            ["مجموعه داده", result.get("dataset_label", "")],
+            ["معیار", metric_label],
+            ["گروه‌بندی", result.get("group_by_label", "")],
+            ["شروع بازهٔ فعلی", current.get("date_from", config.get("date_from", ""))],
+            ["پایان بازهٔ فعلی", current.get("date_to", config.get("date_to", ""))],
+            ["مجموع بازهٔ فعلی", current.get("total")],
+        ]
+        if comparison:
+            summary_rows.extend([
+                ["شروع بازهٔ مقایسه", comparison.get("date_from", config.get("compare_from", ""))],
+                ["پایان بازهٔ مقایسه", comparison.get("date_to", config.get("compare_to", ""))],
+                ["مجموع بازهٔ مقایسه", comparison.get("total")],
+                ["تغییر نسبت به بازهٔ مقایسه", comparison.get("difference")],
+                ["درصد تغییر", comparison.get("percentage_change")],
+            ])
+        return summary_rows, detail_headers, detail_rows
+
+    @router.post("/api/analytics/export.csv")
+    async def analytics_export_csv(request: Request, user: User = Depends(reports_permission)):
+        verify_csrf_header(request)
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "بدنهٔ درخواست JSON معتبر نیست")
+        result = _run(body, user, include_all_groups=True)
+        summary_rows, detail_headers, detail_rows = _analysis_export_tables(result)
+        headers = ["نوع", "عنوان", "مقدار بازهٔ فعلی"]
+        if result.get("comparison"):
+            headers.append("مقدار بازهٔ مقایسه")
+        rows = [["خلاصه", label, value] + ([""] if result.get("comparison") else []) for label, value in summary_rows]
+        for detail in detail_rows:
+            rows.append(["جزئیات"] + detail)
+        return export_response(headers, rows, "shopcrm-analytics", "csv", sheet_name="تحلیل")
+
+    @router.post("/api/analytics/export.xlsx")
+    async def analytics_export_xlsx(request: Request, user: User = Depends(reports_permission)):
+        verify_csrf_header(request)
+        try:
+            body = await request.json()
+        except Exception:
+            raise HTTPException(400, "بدنهٔ درخواست JSON معتبر نیست")
+        result = _run(body, user, include_all_groups=True)
+        summary_rows, detail_headers, detail_rows = _analysis_export_tables(result)
+        return export_workbook_response([
+            ("خلاصه", ["عنوان", "مقدار"], summary_rows),
+            ("جزئیات تحلیل", detail_headers, detail_rows),
+        ], "shopcrm-analytics")
 
     @router.get("/api/analytics/saved")
     def analytics_saved_list(user: User = Depends(reports_permission)):

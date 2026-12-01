@@ -478,12 +478,16 @@
     renderChart(result.current.rows, comparison?.rows || null, result.config.chart_type);
     $('#analysis-meta').textContent = `ساخته‌شده در ${window.formatJalali?.(result.generated_at) || result.generated_at} · ${result.schema} · تعداد گروه‌های محاسبه‌شده: ${formatNumber(result.current.group_count)}`;
     $('#export-json-btn').disabled = false;
+    $('#export-csv-btn').disabled = false;
+    $('#export-xlsx-btn').disabled = false;
   }
 
   async function runAnalysis() {
     const button = $('#run-analysis-btn');
     button.disabled = true;
     $('#export-json-btn').disabled = true;
+    $('#export-csv-btn').disabled = true;
+    $('#export-xlsx-btn').disabled = true;
     setStatus('در حال محاسبه...');
     try {
       const config = buildConfig();
@@ -498,12 +502,12 @@
     }
   }
 
-  async function exportJson() {
+  async function exportFile(format) {
     if (!state.lastConfig) return;
-    const button = $('#export-json-btn');
-    button.disabled = true;
+    const button = $(`#export-${format}-btn`);
+    if (button) button.disabled = true;
     try {
-      const response = await fetch('/api/analytics/export.json', {
+      const response = await fetch(`/api/analytics/export.${format}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.CSRF_TOKEN || '' },
         body: JSON.stringify(state.lastConfig)
@@ -511,22 +515,22 @@
       if (!response.ok) {
         let error = {};
         try { error = await response.json(); } catch { /* ignore */ }
-        throw new Error(error.detail || `خطای دریافت JSON (${response.status})`);
+        throw new Error(error.detail || `خطای دریافت فایل (${response.status})`);
       }
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'shopcrm-analytics.json';
+      link.download = `shopcrm-analytics.${format}`;
       document.body.append(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-      setStatus('فایل JSON آماده شد.');
+      setStatus(`فایل ${format.toUpperCase()} آماده شد.`);
     } catch (error) {
       setStatus(error.message, true);
     } finally {
-      button.disabled = false;
+      if (button) button.disabled = false;
     }
   }
 
@@ -643,7 +647,9 @@
     $('#compare-enabled').addEventListener('change', event => { $('#compare-fields').hidden = !event.target.checked; });
     $('#dataset').addEventListener('change', updateGroupOptions);
     $('#run-analysis-btn').addEventListener('click', runAnalysis);
-    $('#export-json-btn').addEventListener('click', exportJson);
+    $('#export-csv-btn').addEventListener('click', () => exportFile('csv'));
+    $('#export-xlsx-btn').addEventListener('click', () => exportFile('xlsx'));
+    $('#export-json-btn').addEventListener('click', () => exportFile('json'));
     $('#save-analysis-btn').addEventListener('click', saveAnalysis);
     $('#saved-analysis-select').addEventListener('change', event => {
       $('#delete-saved-btn').disabled = !event.target.value;

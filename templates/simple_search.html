@@ -65,6 +65,10 @@
       </tr>
     `).join('');
     results.innerHTML = `
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        <button type="button" class="btn btn-outline-success" onclick="downloadProductSearch('csv')"><i class="bi bi-filetype-csv"></i> خروجی CSV</button>
+        <button type="button" class="btn btn-success" onclick="downloadProductSearch('xlsx')"><i class="bi bi-file-earmark-excel"></i> خروجی Excel</button>
+      </div>
       <div class="card shadow-sm">
         <div class="table-responsive">
           <table class="table table-striped table-hover align-middle mb-0">
@@ -76,6 +80,25 @@
         </div>
       </div>`;
   }
+
+  window.downloadProductSearch = async function(format) {
+    const query = input.value.trim();
+    try {
+      const response = await fetch(`/api/search-products/export/${format}?q=${encodeURIComponent(query)}`);
+      if (!response.ok) throw new Error(`خطای دریافت خروجی (${response.status})`);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `product-search-${new Date().toISOString().slice(0,10)}.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      alert(error.message || 'دریافت خروجی ناموفق بود.');
+    }
+  };
 
   async function searchProducts() {
     const query = input.value.trim();

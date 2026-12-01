@@ -17,6 +17,7 @@ from models import (
 )
 from shopcrm_analytics import build_analytics_router
 from rate_limit import RateLimiter
+from export_utils import export_response, export_workbook_response
 from audit import write_audit, audit_action_label, audit_target_label
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -2756,62 +2757,96 @@ def reports_page(request: Request, user: User = Depends(require_permission("view
     return render(request, "reports.html")
 
 
+def _reports_snapshot(session: Session) -> dict:
+    total_sales = session.exec(select(func.count(Sale.id))).one()
+    total_items = session.exec(select(func.count(SaleItem.id))).one() or 0
+    unit_discount_sum = session.exec(
+        select(func.coalesce(func.sum(SaleItem.discount_per_unit * SaleItem.quantity), 0))
+    ).one() or 0
+    line_discount_sum = session.exec(
+        select(func.coalesce(func.sum(SaleItem.discount_total), 0))
+    ).one() or 0
+    invoice_discount_sum = session.exec(
+        select(func.coalesce(func.sum(Sale.discount_amount), 0))
+    ).one() or 0
+    discount_sum = int(unit_discount_sum) + int(line_discount_sum) + int(invoice_discount_sum)
+    line_revenue = session.exec(
+        select(func.coalesce(func.sum(SaleItem.final_unit_price * SaleItem.quantity - SaleItem.discount_total), 0))
+    ).one() or 0
+    revenue = max(0, int(line_revenue) - int(invoice_discount_sum))
+
+    product_label = func.coalesce(Product.name, SaleItem.product_name)
+    product_rows = session.exec(
+        select(product_label, func.sum(SaleItem.quantity))
+        .select_from(SaleItem)
+        .outerjoin(Product, Product.id == SaleItem.product_id)
+        .group_by(SaleItem.product_id, product_label)
+        .order_by(func.sum(SaleItem.quantity).desc())
+        .limit(10)
+    ).all()
+    products = [{"name": row[0], "count": int(row[1] or 0)} for row in product_rows]
+
+    gender_column = session.exec(
+        select(Column).where(Column.type == "choice", Column.scope == "sale")
+    ).first()
+    genders = []
+    if gender_column:
+        gender_rows = session.exec(
+            select(SaleValue.value, func.count(SaleValue.id))
+            .where(SaleValue.column_id == gender_column.id)
+            .group_by(SaleValue.value)
+        ).all()
+        genders = [{"name": row[0], "count": int(row[1] or 0)} for row in gender_rows]
+
+    return {
+        "total_sales": int(total_sales or 0),
+        "total_items": int(total_items or 0),
+        "total_discount": discount_sum,
+        "total_revenue": revenue,
+        "products": products,
+        "genders": genders,
+    }
+
+
 @app.get("/api/reports/data")
 def reports_data(request: Request, user: User = Depends(require_permission("view_reports"))):
-    with Session(engine) as s:
-        total_sales = s.exec(select(func.count(Sale.id))).one()
-        total_items = s.exec(select(func.count(SaleItem.id))).one() or 0
+    with Session(engine) as session:
+        return _reports_snapshot(session)
 
-        unit_discount_sum = s.exec(
-            select(func.coalesce(func.sum(SaleItem.discount_per_unit * SaleItem.quantity), 0))
-        ).one() or 0
-        line_discount_sum = s.exec(
-            select(func.coalesce(func.sum(SaleItem.discount_total), 0))
-        ).one() or 0
-        invoice_discount_sum = s.exec(
-            select(func.coalesce(func.sum(Sale.discount_amount), 0))
-        ).one() or 0
-        discount_sum = int(unit_discount_sum) + int(line_discount_sum) + int(invoice_discount_sum)
-        line_revenue = s.exec(
-            select(func.coalesce(func.sum(SaleItem.final_unit_price * SaleItem.quantity - SaleItem.discount_total), 0))
-        ).one() or 0
-        revenue = max(0, int(line_revenue) - int(invoice_discount_sum))
 
-        # top products by qty
-        # Registered products are grouped by theier stable database identity
-        # while ad-hoc invoice lines remain grouped by theier saved text name
-        product_label = func.coalesce(Product.name, SaleItem.product_name)
-        rows = s.exec(
-            select(product_label, func.sum(SaleItem.quantity))
-            .select_from(SaleItem)
-            .outerjoin(Product, Product.id == SaleItem.product_id)
-            .group_by(SaleItem.product_id, product_label)
-            .order_by(func.sum(SaleItem.quantity).desc())
-            .limit(10)
-        ).all()
-        products = [{"name": r[0], "count": int(r[1] or 0)} for r in rows]
+def _reports_export_snapshot(file_format: str) -> Response:
+    with Session(engine) as session:
+        data = _reports_snapshot(session)
+    summary_headers = ["شاخص", "مقدار"]
+    summary_rows = [
+        ["تعداد فاکتورها", data["total_sales"]],
+        ["تعداد اقلام فروخته‌شده", data["total_items"]],
+        ["درآمد کل (تومان)", data["total_revenue"]],
+        ["تخفیف کل (تومان)", data["total_discount"]],
+    ]
+    product_headers = ["نام کالا", "تعداد فروش"]
+    product_rows = [[item["name"], item["count"]] for item in data["products"]]
+    gender_headers = ["مقدار", "تعداد"]
+    gender_rows = [[item["name"], item["count"]] for item in data["genders"]]
 
-        # genders
-        gender_col = s.exec(
-            select(Column).where(Column.type == "choice", Column.scope == "sale")
-        ).first()
-        genders = []
-        if gender_col:
-            rows = s.exec(
-                select(SaleValue.value, func.count(SaleValue.id))
-                .where(SaleValue.column_id == gender_col.id)
-                .group_by(SaleValue.value)
-            ).all()
-            genders = [{"name": r[0], "count": r[1]} for r in rows]
+    if file_format == "xlsx":
+        return export_workbook_response([
+            ("خلاصه", summary_headers, summary_rows),
+            ("کالاهای پرفروش", product_headers, product_rows),
+            ("توزیع خریداران", gender_headers, gender_rows),
+        ], "reports")
 
-        return {
-            "total_sales": total_sales,
-            "total_items": total_items,
-            "total_discount": int(discount_sum),
-            "total_revenue": int(revenue),
-            "products": products,
-            "genders": genders,
-        }
+    rows = [["خلاصه", name, value] for name, value in summary_rows]
+    rows += [["کالاهای پرفروش", name, value] for name, value in product_rows]
+    rows += [["توزیع خریداران", name, value] for name, value in gender_rows]
+    return export_response(["بخش", "عنوان", "مقدار"], rows, "reports", "csv")
+
+
+@app.get("/api/reports/export/{file_format}")
+def reports_export(file_format: str, user: User = Depends(require_permission("view_reports"))):
+    if file_format not in {"csv", "xlsx"}:
+        raise HTTPException(404, "فرمت خروجی پشتیبانی نمی‌شود")
+    return _reports_export_snapshot(file_format)
 
 
 # Sales list & detail
@@ -3164,52 +3199,74 @@ async def sales_query(request: Request, user: User = Depends(require_permission(
     return result
 
 
-@app.post("/api/sales/export.csv")
-async def sales_export(request: Request, user: User = Depends(require_permission("export_sales"))):
-    verify_csrf_header(request)
-    body = await request.json()
+def _sales_export_dataset(body: dict) -> tuple[list[str], list[list]]:
     ids = _query_sale_ids(body)
+    headers = [
+        "شماره فاکتور", "تاریخ", "مشتری", "پرداخت نقدی", "پرداخت کیف پول",
+        "نام کالا", "تعداد", "قیمت دیتابیس", "قیمت فروش", "تخفیف هر واحد",
+        "تخفیف کل ردیف", "سهم تخفیف فاکتور", "مبلغ نهایی ردیف",
+    ]
     with Session(engine) as s:
         sale_columns = _get_columns(s, scope="sale")
-        buf = io.StringIO()
-        buf.write("\ufeff")
-        writer = csv.writer(buf)
-        header = ["شماره فاکتور", "تاریخ", "کالا", "تعداد",
-                  "قیمت دیتابیس", "قیمت فروش", "تخفیف هر واحد", "تخفیف کل ردیف",
-                  "تخفیف کل فاکتور (فقط ردیف اول)", "مبلغ نهایی ردیف"]
-        header += [c.name for c in sale_columns]
-        writer.writerow(header)
-
-        for sid in ids:
-            sale = s.get(Sale, sid)
+        item_columns = _get_columns(s, scope="item")
+        headers += [f"فاکتور: {column.name}" for column in sale_columns]
+        headers += [f"قلم: {column.name}" for column in item_columns]
+        rows: list[list] = []
+        for sale_id in ids:
+            sale = s.get(Sale, sale_id)
             if not sale:
                 continue
-            items = s.exec(select(SaleItem).where(SaleItem.sale_id == sid)).all()
-            vals = {v.column_id: v.value for v in s.exec(
-                select(SaleValue).where(SaleValue.sale_id == sid)
-            ).all()}
-            for it in items:
+            customer = s.get(Customer, sale.customer_id) if sale.customer_id else None
+            items = s.exec(select(SaleItem).where(SaleItem.sale_id == sale_id).order_by(SaleItem.id)).all()
+            sale_values = {
+                value.column_id: value.value
+                for value in s.exec(select(SaleValue).where(SaleValue.sale_id == sale_id)).all()
+            }
+            if not items:
+                items = [None]
+            for index, item in enumerate(items):
+                item_values = {}
+                if item is not None:
+                    item_values = {
+                        value.column_id: value.value
+                        for value in s.exec(select(SaleItemValue).where(SaleItemValue.item_id == item.id)).all()
+                    }
                 row = [
-                    sid,
-                    sale.created_at.strftime("%Y-%m-%d %H:%M"),
-                    it.product_name,
-                    it.quantity,
-                    it.db_unit_price if it.db_unit_price is not None else "",
-                    it.manual_unit_price,
-                    it.discount_per_unit,
-                    int(getattr(it, "discount_total", 0) or 0),
-                    int(getattr(sale, "discount_amount", 0) or 0) if it == items[0] else 0,
-                    int(it.final_line_total) if getattr(it, "final_line_total", None) is not None else it.final_unit_price * it.quantity - int(getattr(it, "discount_total", 0) or 0) - int(getattr(it, "invoice_discount_share", 0) or 0),
+                    sale.id,
+                    sale.created_at,
+                    customer.full_name if customer else "",
+                    sale.cash_paid,
+                    int(getattr(sale, "wallet_paid", 0) or 0),
+                    item.product_name if item else "",
+                    item.quantity if item else None,
+                    item.db_unit_price if item else None,
+                    item.manual_unit_price if item else None,
+                    item.discount_per_unit if item else None,
+                    int(getattr(item, "discount_total", 0) or 0) if item else None,
+                    int(getattr(item, "invoice_discount_share", 0) or 0) if item else (int(sale.discount_amount or 0) if index == 0 else 0),
+                    (int(item.final_line_total) if getattr(item, "final_line_total", None) is not None else
+                     item.final_unit_price * item.quantity - int(getattr(item, "discount_total", 0) or 0) - int(getattr(item, "invoice_discount_share", 0) or 0)) if item else None,
                 ]
-                for c in sale_columns:
-                    row.append(vals.get(c.id, ""))
-                writer.writerow(row)
+                row += [sale_values.get(column.id, "") for column in sale_columns]
+                row += [item_values.get(column.id, "") for column in item_columns]
+                rows.append(row)
+    return headers, rows
 
-    return Response(
-        content=buf.getvalue(),
-        media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="sales.csv"'},
-    )
+
+@app.post("/api/sales/export.csv")
+async def sales_export_csv(request: Request, user: User = Depends(require_permission("export_sales"))):
+    verify_csrf_header(request)
+    body = await request.json()
+    headers, rows = _sales_export_dataset(body)
+    return export_response(headers, rows, "sales", "csv", sheet_name="فروش‌ها")
+
+
+@app.post("/api/sales/export.xlsx")
+async def sales_export_xlsx(request: Request, user: User = Depends(require_permission("export_sales"))):
+    verify_csrf_header(request)
+    body = await request.json()
+    headers, rows = _sales_export_dataset(body)
+    return export_response(headers, rows, "sales", "xlsx", sheet_name="فروش‌ها")
 
 
 def _parse_iso_date(s: str):
@@ -3332,31 +3389,44 @@ def price_to_words(price: str = "", user: User = Depends(require_any_permission(
 
 # API: products search (by price)
 
-@app.get("/api/search-products")
-def search_products(q: str = "", user: User = Depends(require_any_permission("search", "quick_sale", "full_sale", "view_products"))):
-    normalized_query = _normalize_product_search(q)
-    with Session(engine) as s:
-        stmt = select(Product).where(Product.is_active == True)  # type: ignore
-        if normalized_query:
-            stmt = stmt.where(
-                _normalized_product_name_sql().like(
-                    f"%{_escape_like(normalized_query)}%", escape="\\"
-                )
+def _find_products_by_name(session: Session, query: str) -> list[Product]:
+    normalized_query = _normalize_product_search(query)
+    stmt = select(Product).where(Product.is_active == True)  # type: ignore
+    if normalized_query:
+        stmt = stmt.where(
+            _normalized_product_name_sql().like(
+                f"%{_escape_like(normalized_query)}%", escape="\\"
             )
-        products = s.exec(stmt).all()
-
+        )
+    products = session.exec(stmt).all()
     matches = []
     for product in products:
         normalized_name = _normalize_product_search(product.name)
         if normalized_query and normalized_query not in normalized_name:
             continue
-        # Prefix matches are always shown before matches found later in the name
         prefix_rank = 0 if normalized_query and normalized_name.startswith(normalized_query) else 1
         matches.append((prefix_rank, _persian_product_sort_key(product.name), product))
-
     matches.sort(key=lambda row: (row[0], row[1]))
-    return [{"id": p.id, "name": p.name, "price": p.price,
-             "stock_quantity": p.stock_quantity} for _, _, p in matches[:30]]
+    return [product for _, _, product in matches]
+
+
+@app.get("/api/search-products")
+def search_products(q: str = "", user: User = Depends(require_any_permission("search", "quick_sale", "full_sale", "view_products"))):
+    with Session(engine) as session:
+        products = _find_products_by_name(session, q)
+    return [{"id": product.id, "name": product.name, "price": product.price,
+             "stock_quantity": product.stock_quantity} for product in products]
+
+
+@app.get("/api/search-products/export/{file_format}")
+def search_products_export(file_format: str, q: str = "", user: User = Depends(require_any_permission("search", "quick_sale", "full_sale", "view_products"))):
+    if file_format not in {"csv", "xlsx"}:
+        raise HTTPException(404, "فرمت خروجی پشتیبانی نمی‌شود")
+    with Session(engine) as session:
+        products = _find_products_by_name(session, q)
+    headers = ["شناسه کالا", "نام کالا", "قیمت فروش", "موجودی"]
+    rows = [[product.id, product.name, product.price, product.stock_quantity] for product in products]
+    return export_response(headers, rows, "product-search", file_format, sheet_name="جستجوی کالا")
 
 
 # API: columns (by virtual item fields)
@@ -4009,117 +4079,199 @@ async def delete_sale(request: Request, user: User = Depends(require_permission(
 
 # API: advanced search
 
+def _advanced_search_matching_sale_ids(session: Session, filters: list) -> list[int]:
+    all_sales = session.exec(select(Sale.id)).all()
+    result: set[int] | None = None
+
+    for i, f in enumerate(filters):
+        if not isinstance(f, dict):
+            continue
+        col_id = f.get("colId")
+        op = f.get("op", "=")
+        val = str(f.get("value", ""))
+        logic = (f.get("logic") or "AND").upper() if i > 0 else "AND"
+
+        ids: set[int] = set()
+        if isinstance(col_id, str) and col_id.startswith("item:"):
+            field = col_id.split(":", 1)[1]
+            if field not in ITEM_FIELDS:
+                continue
+            field_obj = getattr(SaleItem, field)
+            value_stmt = select(SaleItem.sale_id)
+            if op == "=":
+                if field == "product_name":
+                    value_stmt = value_stmt.where(field_obj == val)
+                else:
+                    numeric_value = _to_int(val)
+                    if numeric_value is not None:
+                        value_stmt = value_stmt.where(field_obj == numeric_value)
+            elif op == "IN":
+                values = _parse_in_values(f.get("value", ""))
+                if field == "product_name":
+                    value_stmt = value_stmt.where(field_obj.in_(values))
+                else:
+                    numeric_values = [_to_int(item) for item in values]
+                    numeric_values = [item for item in numeric_values if item is not None]
+                    value_stmt = value_stmt.where(field_obj.in_(numeric_values))
+            elif op == "like":
+                if field == "product_name":
+                    value_stmt = value_stmt.where(field_obj.like(f"%{_escape_like(val)}%", escape="\\"))
+                else:
+                    continue
+            elif op in (">", "<", ">=", "<="):
+                if field == "product_name":
+                    continue
+                try:
+                    numeric_value = float(val)
+                except ValueError:
+                    continue
+                numeric_column = cast(field_obj, Float)
+                value_stmt = value_stmt.where({
+                    ">": numeric_column > numeric_value,
+                    "<": numeric_column < numeric_value,
+                    ">=": numeric_column >= numeric_value,
+                    "<=": numeric_column <= numeric_value,
+                }[op])
+            ids = set(session.exec(value_stmt).all())
+        else:
+            try:
+                column_id = int(col_id)
+            except (ValueError, TypeError):
+                continue
+            value_stmt = select(SaleValue.sale_id).where(SaleValue.column_id == column_id)
+            if op == "=":
+                value_stmt = value_stmt.where(SaleValue.value == val)
+            elif op == "IN":
+                values = _parse_in_values(f.get("value", ""))
+                value_stmt = value_stmt.where(SaleValue.value.in_(values))
+            elif op == "like":
+                value_stmt = value_stmt.where(SaleValue.value.like(f"%{_escape_like(val)}%", escape="\\"))
+            elif op in (">", "<", ">=", "<="):
+                try:
+                    numeric_value = float(val)
+                except ValueError:
+                    continue
+                numeric_column = cast(SaleValue.value, Float)
+                value_stmt = value_stmt.where({
+                    ">": numeric_column > numeric_value,
+                    "<": numeric_column < numeric_value,
+                    ">=": numeric_column >= numeric_value,
+                    "<=": numeric_column <= numeric_value,
+                }[op])
+            ids = set(session.exec(value_stmt).all())
+
+        if result is None:
+            result = ids
+        elif logic == "OR":
+            result |= ids
+        elif logic == "NOT":
+            result -= ids
+        else:
+            result &= ids
+        if result == set():
+            break
+
+    if result is None:
+        result = set(all_sales)
+    return sorted(result, reverse=True)
+
+
+def _advanced_search_export_dataset(filters: list) -> tuple[list[str], list[list]]:
+    with Session(engine) as session:
+        sale_ids = _advanced_search_matching_sale_ids(session, filters)
+        sale_columns = _get_columns(session, scope="sale")
+        item_columns = _get_columns(session, scope="item")
+        headers = [
+            "شماره فاکتور", "تاریخ", "نام مشتری", "پرداخت نقدی", "پرداخت کیف پول",
+            "نام کالا", "تعداد", "قیمت دیتابیس", "قیمت فروش", "تخفیف هر واحد",
+            "تخفیف کل ردیف", "سهم تخفیف فاکتور", "مبلغ نهایی ردیف",
+        ]
+        headers += [f"فاکتور: {column.name}" for column in sale_columns]
+        headers += [f"قلم: {column.name}" for column in item_columns]
+        rows: list[list] = []
+
+        for sale_id in sale_ids:
+            sale = session.get(Sale, sale_id)
+            if not sale:
+                continue
+            customer = session.get(Customer, sale.customer_id) if sale.customer_id else None
+            items = session.exec(select(SaleItem).where(SaleItem.sale_id == sale_id).order_by(SaleItem.id)).all()
+            sale_values = {
+                value.column_id: value.value
+                for value in session.exec(select(SaleValue).where(SaleValue.sale_id == sale_id)).all()
+            }
+            if not items:
+                items = [None]
+            for index, item in enumerate(items):
+                item_values = {}
+                if item is not None:
+                    item_values = {
+                        value.column_id: value.value
+                        for value in session.exec(select(SaleItemValue).where(SaleItemValue.item_id == item.id)).all()
+                    }
+                row = [
+                    sale.id, sale.created_at, customer.full_name if customer else "",
+                    sale.cash_paid, int(getattr(sale, "wallet_paid", 0) or 0),
+                    item.product_name if item else "", item.quantity if item else None,
+                    item.db_unit_price if item else None, item.manual_unit_price if item else None,
+                    item.discount_per_unit if item else None,
+                    int(getattr(item, "discount_total", 0) or 0) if item else None,
+                    int(getattr(item, "invoice_discount_share", 0) or 0) if item else (int(sale.discount_amount or 0) if index == 0 else 0),
+                    (int(item.final_line_total) if getattr(item, "final_line_total", None) is not None else
+                     item.final_unit_price * item.quantity - int(getattr(item, "discount_total", 0) or 0) - int(getattr(item, "invoice_discount_share", 0) or 0)) if item else None,
+                ]
+                row += [sale_values.get(column.id, "") for column in sale_columns]
+                row += [item_values.get(column.id, "") for column in item_columns]
+                rows.append(row)
+    return headers, rows
+
+
 @app.post("/api/search-advanced")
 async def search_advanced(request: Request, user: User = Depends(require_permission("search"))):
     verify_csrf_header(request)
     body = await request.json()
-    filters = body.get("filters", [])
-    with Session(engine) as s:
-        all_sales = s.exec(select(Sale.id)).all()
-        result: set[int] | None = None
-
-        for i, f in enumerate(filters):
-            colId = f.get("colId")
-            op = f.get("op", "=")
-            val = str(f.get("value", ""))
-            logic = (f.get("logic") or "AND").upper() if i > 0 else "AND"
-
-            ids: set[int] = set()
-            if isinstance(colId, str) and colId.startswith("item:"):
-                field = colId.split(":", 1)[1]
-                if field not in ITEM_FIELDS:
-                    continue
-                field_obj = getattr(SaleItem, field)
-                vstmt = select(SaleItem.sale_id)
-                if op == "=":
-                    if field == "product_name":
-                        vstmt = vstmt.where(field_obj == val)
-                    else:
-                        n = _to_int(val)
-                        if n is not None:
-                            vstmt = vstmt.where(field_obj == n)
-                elif op == "IN":
-                    values = _parse_in_values(f.get("value", ""))
-                    if field == "product_name":
-                        vstmt = vstmt.where(field_obj.in_(values))
-                    else:
-                        numeric_values = [_to_int(item) for item in values]
-                        numeric_values = [item for item in numeric_values if item is not None]
-                        vstmt = vstmt.where(field_obj.in_(numeric_values))
-                elif op == "like":
-                    if field == "product_name":
-                        vstmt = vstmt.where(field_obj.like(f"%{_escape_like(val)}%", escape="\\"))
-                    else:
-                        continue
-                elif op in (">", "<", ">=", "<="):
-                    if field == "product_name":
-                        continue
-                    try:
-                        num = float(val)
-                    except ValueError:
-                        continue
-                    col_num = cast(field_obj, Float)
-                    vstmt = vstmt.where({
-                        ">": col_num > num, "<": col_num < num,
-                        ">=": col_num >= num, "<=": col_num <= num,
-                    }[op])
-                ids = set(s.exec(vstmt).all())
-            else:
-                try:
-                    cid = int(colId)
-                except (ValueError, TypeError):
-                    continue
-                vstmt = select(SaleValue.sale_id).where(SaleValue.column_id == cid)
-                if op == "=":
-                    vstmt = vstmt.where(SaleValue.value == val)
-                elif op == "IN":
-                    values = _parse_in_values(f.get("value", ""))
-                    vstmt = vstmt.where(SaleValue.value.in_(values))
-                elif op == "like":
-                    vstmt = vstmt.where(SaleValue.value.like(f"%{_escape_like(val)}%", escape="\\"))
-                elif op in (">", "<", ">=", "<="):
-                    try:
-                        num = float(val)
-                    except ValueError:
-                        continue
-                    col_as_num = cast(SaleValue.value, Float)
-                    vstmt = vstmt.where({
-                        ">": col_as_num > num, "<": col_as_num < num,
-                        ">=": col_as_num >= num, "<=": col_as_num <= num,
-                    }[op])
-                ids = set(s.exec(vstmt).all())
-
-            if result is None:
-                result = ids
-            elif logic == "OR":
-                result |= ids
-            elif logic == "NOT":
-                result -= ids
-            else:
-                result &= ids
-
-            if result == set():
-                break
-
-        if result is None:
-            result = set(all_sales)
-
+    filters = body.get("filters", []) if isinstance(body, dict) else []
+    if not isinstance(filters, list):
+        raise HTTPException(400, "ساختار فیلترها معتبر نیست")
+    with Session(engine) as session:
+        sale_ids = _advanced_search_matching_sale_ids(session, filters)
         out = []
-        for sid in sorted(result, reverse=True)[:100]:
-            sale = s.get(Sale, sid)
+        sale_cols = {column.id: column.name for column in _get_columns(session, scope="sale")}
+        for sale_id in sale_ids[:100]:
+            sale = session.get(Sale, sale_id)
             if not sale:
                 continue
-            items = s.exec(select(SaleItem).where(SaleItem.sale_id == sid)).all()
-            vals = s.exec(select(SaleValue).where(SaleValue.sale_id == sid)).all()
-            sale_cols = {c.id: c.name for c in _get_columns(s, scope="sale")}
-            data = {sale_cols.get(v.column_id, "?"): v.value for v in vals}
+            items = session.exec(select(SaleItem).where(SaleItem.sale_id == sale_id)).all()
+            values = session.exec(select(SaleValue).where(SaleValue.sale_id == sale_id)).all()
+            data = {sale_cols.get(value.column_id, "?"): value.value for value in values}
             out.append({
-                "sale_id": sid,
-                "items_summary": "، ".join(f"{it.quantity}× {it.product_name}" for it in items),
+                "sale_id": sale_id,
+                "items_summary": "، ".join(f"{item.quantity}× {item.product_name}" for item in items),
                 "data": data,
             })
         return out
 
+
+@app.post("/api/search-advanced/export.csv")
+async def search_advanced_export_csv(request: Request, user: User = Depends(require_permission("search"))):
+    verify_csrf_header(request)
+    body = await request.json()
+    filters = body.get("filters", []) if isinstance(body, dict) else []
+    if not isinstance(filters, list):
+        raise HTTPException(400, "ساختار فیلترها معتبر نیست")
+    headers, rows = _advanced_search_export_dataset(filters)
+    return export_response(headers, rows, "advanced-search", "csv", sheet_name="جستجو")
+
+
+@app.post("/api/search-advanced/export.xlsx")
+async def search_advanced_export_xlsx(request: Request, user: User = Depends(require_permission("search"))):
+    verify_csrf_header(request)
+    body = await request.json()
+    filters = body.get("filters", []) if isinstance(body, dict) else []
+    if not isinstance(filters, list):
+        raise HTTPException(400, "ساختار فیلترها معتبر نیست")
+    headers, rows = _advanced_search_export_dataset(filters)
+    return export_response(headers, rows, "advanced-search", "xlsx", sheet_name="جستجو")
 
 # API: admin columns/products
 

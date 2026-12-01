@@ -592,6 +592,7 @@ def _execute_period(
     end: date,
     *,
     can_view_purchase_cost: bool,
+    max_groups: int | None = MAX_GROUPS,
 ):
     dataset = config["dataset"]
     metric = config["metric"]
@@ -628,7 +629,8 @@ def _execute_period(
         grouped_stmt = grouped_stmt.order_by(dimension.asc())
     else:
         grouped_stmt = grouped_stmt.order_by(value_expression.desc())
-    grouped_stmt = grouped_stmt.limit(MAX_GROUPS)
+    if max_groups is not None:
+        grouped_stmt = grouped_stmt.limit(max_groups)
 
     total_stmt = (
         select(value_expression.label("value"))
@@ -672,7 +674,13 @@ def _execute_period(
     }
 
 
-def run_analysis(session, raw_config: Any, *, can_view_purchase_cost: bool) -> dict[str, Any]:
+def run_analysis(
+    session,
+    raw_config: Any,
+    *,
+    can_view_purchase_cost: bool,
+    include_all_groups: bool = False,
+) -> dict[str, Any]:
     config = normalize_config(raw_config)
     metric = config["metric"]
     if METRICS[metric]["purchase_cost"] and not can_view_purchase_cost:
@@ -680,7 +688,12 @@ def run_analysis(session, raw_config: Any, *, can_view_purchase_cost: bool) -> d
 
     start = _parse_date(config["date_from"], "از")
     end = _parse_date(config["date_to"], "تا")
-    current = _execute_period(session, config, start, end, can_view_purchase_cost=can_view_purchase_cost)
+    group_limit = None if include_all_groups else MAX_GROUPS
+    current = _execute_period(
+        session, config, start, end,
+        can_view_purchase_cost=can_view_purchase_cost,
+        max_groups=group_limit,
+    )
 
     comparison = None
     if config["compare_enabled"]:
@@ -689,6 +702,7 @@ def run_analysis(session, raw_config: Any, *, can_view_purchase_cost: bool) -> d
         comparison = _execute_period(
             session, config, compare_start, compare_end,
             can_view_purchase_cost=can_view_purchase_cost,
+            max_groups=group_limit,
         )
         old_value = comparison["total"]
         new_value = current["total"]
@@ -706,7 +720,7 @@ def run_analysis(session, raw_config: Any, *, can_view_purchase_cost: bool) -> d
             warnings.append(
                 f"برای {missing} ردیف کالا بهای خرید ثبت نشده است؛ محاسبهٔ بهای خرید و سود ممکن است کامل نباشد."
             )
-    if current["group_count"] >= MAX_GROUPS:
+    if not include_all_groups and current["group_count"] >= MAX_GROUPS:
         warnings.append(f"نمایش گروه‌ها به {MAX_GROUPS} مورد محدود شده است؛ جمع کل همچنان بر اساس همهٔ رکوردهای منطبق محاسبه شده است.")
 
     catalog = get_field_catalog(session, can_view_purchase_cost=can_view_purchase_cost)

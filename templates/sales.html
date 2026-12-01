@@ -66,9 +66,12 @@
       <button type="button" class="btn btn-outline-secondary" onclick="resetFilters()">
         <i class="bi bi-x-circle"></i> پاک کردن
       </button>
-      {% if current_user.has_permission("export_sales") %}<button type="button" class="btn btn-success ms-auto" onclick="exportCSV()">
-        <i class="bi bi-file-earmark-spreadsheet"></i> خروجی CSV
-      </button>{% endif %}
+      {% if current_user.has_permission("export_sales") %}
+      <div class="ms-auto d-flex flex-wrap gap-2">
+        <button type="button" class="btn btn-outline-success" onclick="exportSales('csv')"><i class="bi bi-filetype-csv"></i> خروجی CSV</button>
+        <button type="button" class="btn btn-success" onclick="exportSales('xlsx')"><i class="bi bi-file-earmark-excel"></i> خروجی Excel</button>
+      </div>
+      {% endif %}
     </div>
   </div>
 </div>
@@ -223,22 +226,27 @@ function applyFilters() {
 
 function resetFilters() { filters = []; renderFilters(); location.reload(); }
 
-function exportCSV() {
-  fetch('/api/sales/export.csv', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.CSRF_TOKEN },
-    body: JSON.stringify(getBody()),
-  })
-  .then(async r => {
-    if (!r.ok) { alert('خطا: ' + r.status); return; }
-    const blob = await r.blob();
+async function exportSales(format) {
+  const endpoint = format === 'xlsx' ? '/api/sales/export.xlsx' : '/api/sales/export.csv';
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.CSRF_TOKEN },
+      body: JSON.stringify(getBody()),
+    });
+    if (!response.ok) throw new Error(`خطای دریافت خروجی (${response.status})`);
+    const blob = await response.blob();
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'sales-' + new Date().toISOString().slice(0,10) + '.csv';
-    document.body.appendChild(a); a.click(); a.remove();
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `sales-${new Date().toISOString().slice(0,10)}.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
     URL.revokeObjectURL(url);
-  });
+  } catch (error) {
+    alert(error.message || 'دریافت خروجی ناموفق بود.');
+  }
 }
 </script>
 {% endblock %}

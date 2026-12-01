@@ -114,8 +114,11 @@
 
     <div class="d-flex flex-wrap gap-2 mt-4">
       <button class="btn btn-primary" id="run-analysis-btn" type="button"><i class="bi bi-play-fill"></i> اجرای تحلیل</button>
-      <button class="btn btn-outline-success" id="export-json-btn" type="button" disabled><i class="bi bi-filetype-json"></i> دریافت JSON</button>
+      <button class="btn btn-outline-success" id="export-csv-btn" type="button" disabled><i class="bi bi-filetype-csv"></i> دریافت CSV</button>
+      <button class="btn btn-success" id="export-xlsx-btn" type="button" disabled><i class="bi bi-file-earmark-excel"></i> دریافت Excel</button>
+      <button class="btn btn-outline-secondary" id="export-json-btn" type="button" disabled><i class="bi bi-filetype-json"></i> دریافت JSON</button>
       <span class="small text-body-secondary align-self-center" id="analysis-status" role="status" aria-live="polite"></span>
+      <span class="small text-body-secondary">خروجی CSV، Excel و JSON همهٔ گروه‌های منطبق را شامل می‌شود.</span>
     </div>
   </div>
 </div>
