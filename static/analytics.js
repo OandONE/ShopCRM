@@ -30,6 +30,7 @@
     compareFrom.setDate(compareFrom.getDate() - 29);
     $('#compare-from').value = dateIso(compareFrom);
     $('#compare-to').value = dateIso(compareTo);
+    window.JalaliDatePicker?.refreshAll();
   }
 
   async function requestJson(url, options = {}) {
@@ -215,8 +216,12 @@
       input.className = 'form-control form-control-sm filter-value';
       input.type = type;
       input.value = value;
-      input.placeholder = type === 'date' ? 'تاریخ' : 'مقدار';
+      input.placeholder = type === 'date' ? 'تاریخ شمسی' : 'مقدار';
       return input;
+    };
+    const appendValueInput = input => {
+      valueWrap.append(input);
+      if (input.type === 'date') window.JalaliDatePicker?.attach(input);
     };
 
     function updateOperatorOptions() {
@@ -244,11 +249,11 @@
       valueWrap.replaceChildren();
       if (['is_null', 'not_null'].includes(operator)) return;
       if (operator === 'between') {
-        valueWrap.append(makeValueInput(type === 'number' ? 'number' : type === 'date' ? 'date' : 'text', initial.value?.[0] || ''));
-        valueWrap.append(makeValueInput(type === 'number' ? 'number' : type === 'date' ? 'date' : 'text', initial.value?.[1] || ''));
+        appendValueInput(makeValueInput(type === 'number' ? 'number' : type === 'date' ? 'date' : 'text', initial.value?.[0] || ''));
+        appendValueInput(makeValueInput(type === 'number' ? 'number' : type === 'date' ? 'date' : 'text', initial.value?.[1] || ''));
       } else {
         const inputType = operator === 'in' ? 'text' : type === 'number' ? 'number' : type === 'date' ? 'date' : 'text';
-        valueWrap.append(makeValueInput(inputType, typeof initial.value === 'string' ? initial.value : Array.isArray(initial.value) ? initial.value.join(', ') : ''));
+        appendValueInput(makeValueInput(inputType, typeof initial.value === 'string' ? initial.value : Array.isArray(initial.value) ? initial.value.join(', ') : ''));
         if (operator === 'in') valueWrap.firstElementChild.placeholder = 'مقادیر را با ویرگول جدا کنید';
       }
     }
@@ -335,6 +340,50 @@
     });
   }
 
+  function formatGroupLabel(label) {
+    const value = String(label ?? '');
+    const groupBy = $('#group-by').value;
+    const dateFromParts = (year, month, day) => new Date(Date.UTC(year, month - 1, day, 12));
+    const formatDate = date => window.formatJalaliDate
+      ? window.formatJalaliDate(`${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}-${String(date.getUTCDate()).padStart(2, '0')}`)
+      : value;
+    const formatMonth = date => new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+      calendar: 'persian', numberingSystem: 'arabext', year: 'numeric', month: 'long', timeZone: 'UTC'
+    }).format(date);
+
+    if (groupBy === 'day' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      return window.formatJalaliDate ? window.formatJalaliDate(value) : value;
+    }
+    if (groupBy === 'month' && /^(\d{4})-(\d{2})$/.test(value)) {
+      const [, yearText, monthText] = value.match(/^(\d{4})-(\d{2})$/);
+      const year = Number(yearText), month = Number(monthText);
+      const first = dateFromParts(year, month, 1);
+      const last = dateFromParts(year, month + 1, 0);
+      const firstLabel = formatMonth(first), lastLabel = formatMonth(last);
+      return firstLabel === lastLabel ? firstLabel : `${firstLabel} تا ${lastLabel}`;
+    }
+    if (groupBy === 'year' && /^\d{4}$/.test(value)) {
+      const year = Number(value);
+      return `${formatDate(dateFromParts(year, 1, 1))} تا ${formatDate(dateFromParts(year, 12, 31))}`;
+    }
+    if (groupBy === 'quarter' && /^(\d{4})-Q([1-4])$/.test(value)) {
+      const [, yearText, quarterText] = value.match(/^(\d{4})-Q([1-4])$/);
+      const year = Number(yearText), firstMonth = (Number(quarterText) - 1) * 3 + 1;
+      return `${formatDate(dateFromParts(year, firstMonth, 1))} تا ${formatDate(dateFromParts(year, firstMonth + 3, 0))}`;
+    }
+    if (groupBy === 'week' && /^(\d{4})-W(\d{2})$/.test(value)) {
+      const [, yearText, weekText] = value.match(/^(\d{4})-W(\d{2})$/);
+      const year = Number(yearText), week = Number(weekText);
+      const janFirst = dateFromParts(year, 1, 1);
+      const mondayOffset = (janFirst.getUTCDay() + 6) % 7;
+      const startDay = week === 0 ? 1 : 1 + ((7 - mondayOffset) % 7) + (week - 1) * 7;
+      const start = dateFromParts(year, 1, startDay);
+      const end = new Date(start.getTime() + 6 * 86400000);
+      return `${formatDate(start)} تا ${formatDate(end)}`;
+    }
+    return value;
+  }
+
   function renderTable(currentRows, compareRows, isComparison) {
     const body = $('#analysis-table-body');
     body.replaceChildren();
@@ -352,7 +401,7 @@
     }
     labels.forEach(label => {
       const row = document.createElement('tr');
-      const cells = [label, currentMap.has(label) ? formatNumber(currentMap.get(label)) : '-'];
+      const cells = [formatGroupLabel(label), currentMap.has(label) ? formatNumber(currentMap.get(label)) : '-'];
       if (isComparison) cells.push(compareMap.has(label) ? formatNumber(compareMap.get(label)) : '-');
       cells.forEach(text => {
         const cell = document.createElement('td');
@@ -368,9 +417,10 @@
     if (state.chart) state.chart.destroy();
     const currentMap = new Map(currentRows.map(row => [row.label, row.value]));
     const compareMap = new Map((compareRows || []).map(row => [row.label, row.value]));
-    const labels = [...new Set([...currentRows.map(row => row.label), ...(compareRows || []).map(row => row.label)])];
-    const currentData = labels.map(label => currentMap.has(label) ? currentMap.get(label) : null);
-    const compareData = labels.map(label => compareMap.has(label) ? compareMap.get(label) : null);
+    const rawLabels = [...new Set([...currentRows.map(row => row.label), ...(compareRows || []).map(row => row.label)])];
+    const labels = rawLabels.map(formatGroupLabel);
+    const currentData = rawLabels.map(label => currentMap.has(label) ? currentMap.get(label) : null);
+    const compareData = rawLabels.map(label => compareMap.has(label) ? compareMap.get(label) : null);
     const datasets = [{ label: 'بازهٔ فعلی', data: currentData, borderWidth: 2, tension: 0.25 }];
     if (compareRows) datasets.push({ label: 'بازهٔ مقایسه', data: compareData, borderWidth: 2, tension: 0.25 });
 
@@ -404,14 +454,14 @@
   function renderResult(result) {
     state.lastResult = result;
     $('#analysis-results').hidden = false;
-    $('#current-period-label').textContent = `بازهٔ فعلی: ${result.current.date_from} تا ${result.current.date_to}`;
+    $('#current-period-label').textContent = `بازهٔ فعلی: ${window.formatJalaliDate?.(result.current.date_from) || result.current.date_from} تا ${window.formatJalaliDate?.(result.current.date_to) || result.current.date_to}`;
     $('#current-total').textContent = formatNumber(result.current.total);
     $('#metric-label').textContent = result.metric.label;
     $('#group-count').textContent = formatNumber(result.current.group_count);
     const comparison = result.comparison;
     $('#compare-kpi-card').hidden = !comparison;
     if (comparison) {
-      $('#compare-period-label').textContent = `بازهٔ مقایسه: ${comparison.date_from} تا ${comparison.date_to}`;
+      $('#compare-period-label').textContent = `بازهٔ مقایسه: ${window.formatJalaliDate?.(comparison.date_from) || comparison.date_from} تا ${window.formatJalaliDate?.(comparison.date_to) || comparison.date_to}`;
       $('#compare-total').textContent = formatNumber(comparison.total);
       const percent = comparison.percentage_change;
       const change = $('#compare-change');
@@ -426,7 +476,7 @@
     updateWarnings(result.warnings);
     renderTable(result.current.rows, comparison?.rows || null, Boolean(comparison));
     renderChart(result.current.rows, comparison?.rows || null, result.config.chart_type);
-    $('#analysis-meta').textContent = `ساخته‌شده در ${result.generated_at} · ${result.schema} · تعداد گروه‌های محاسبه‌شده: ${formatNumber(result.current.group_count)}`;
+    $('#analysis-meta').textContent = `ساخته‌شده در ${window.formatJalali?.(result.generated_at) || result.generated_at} · ${result.schema} · تعداد گروه‌های محاسبه‌شده: ${formatNumber(result.current.group_count)}`;
     $('#export-json-btn').disabled = false;
   }
 
@@ -552,6 +602,7 @@
     $('#filter-root').replaceChildren();
     const root = createGroup($('#filter-root'), { logic: config.filters?.logic || 'AND', negate: Boolean(config.filters?.negate) });
     addFilterChildren(root, config.filters?.children || []);
+    window.JalaliDatePicker?.refreshAll();
   }
 
   function addFilterChildren(group, children) {

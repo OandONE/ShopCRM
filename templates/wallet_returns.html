@@ -16,7 +16,7 @@
       <div class="small text-body-secondary mt-2">
         مشتری: {{ row.customer.full_name if row.customer else 'فاکتور بدون مشتری' }}
         {% if row.customer and row.customer.phone %} · {{ row.customer.phone }}{% endif %}
-        · تاریخ: {{ row.return.created_at.strftime('%Y-%m-%d %H:%M') }}
+        · تاریخ: {{ format_tehran(row.return.created_at) }}
       </div>
       {% if row.return.note %}<div class="mt-2">توضیح: {{ row.return.note }}</div>{% endif %}
       {% if current_user.has_permission("approve_wallet_returns") %}<form method="post" action="/api/owner/wallet-returns/{{ row.return.id }}/approve" class="row g-2 align-items-end mt-2">

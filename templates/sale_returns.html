@@ -85,7 +85,7 @@
     {% for ret in return_rows %}
       <div class="border rounded p-3 mb-3">
         <div class="d-flex justify-content-between flex-wrap gap-2">
-          <strong>مرجوعی #{{ ret.id }} · {{ ret.created_at.strftime('%Y-%m-%d %H:%M') }}</strong>
+          <strong>مرجوعی #{{ ret.id }} · {{ format_tehran(ret.created_at) }}</strong>
           <strong class="text-success">بازپرداخت: {{ '{:,}'.format(ret.total_refund) }} تومان</strong>
         </div>
         <div class="small text-body-secondary mt-1">ثبت‌کننده: {{ ret.actor }}{% if ret.note %} · توضیح: {{ ret.note }}{% endif %}</div>

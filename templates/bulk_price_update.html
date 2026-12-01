@@ -463,9 +463,7 @@
   document.querySelectorAll('[data-timestamp]').forEach(node => {
     const value = node.dataset.timestamp;
     if (!value) return;
-    node.textContent = new Intl.DateTimeFormat('fa-IR', {
-      year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Tehran'
-    }).format(new Date(value));
+    node.textContent = window.formatJalali ? window.formatJalali(value) : value;
   });
 
   addGroup(true);

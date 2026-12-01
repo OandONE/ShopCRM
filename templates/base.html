@@ -20,6 +20,7 @@
       .navbar .dropdown-item{padding:.55rem 1rem}
       .navbar .dropdown-item i{width:1.35rem;display:inline-block}
     </style>
+    <link rel="stylesheet" href="/static/jalali-datepicker.css">
     <script src="/static/vendor/bootstrap/bootstrap.bundle.min.js"></script>
 </head>
 <body class="bg-body-tertiary">
@@ -175,11 +176,29 @@ function updateIcon(theme) {
 }
 function formatJalali(iso) {
     if (!iso) return '';
-    return new Intl.DateTimeFormat('fa-IR', {
+    const raw = String(iso).trim();
+    const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)
+      ? raw : `${raw.replace(' ', 'T')}${raw.includes('T') ? '' : 'T00:00:00'}Z`;
+    const date = new Date(normalized);
+    if (Number.isNaN(date.getTime())) return raw;
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+        calendar: 'persian', numberingSystem: 'arabext',
         year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit'
-    }).format(new Date(iso));
+        hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tehran'
+    }).format(date);
 }
+window.formatJalali = formatJalali;
+function formatJalaliDate(value) {
+    if (!value) return '';
+    const raw = String(value).trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+    const date = new Date(`${raw}T12:00:00Z`);
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+        calendar: 'persian', numberingSystem: 'arabext',
+        year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC'
+    }).format(date);
+}
+window.formatJalaliDate = formatJalaliDate;
 document.querySelectorAll('[data-timestamp]').forEach(el => {
     el.textContent = formatJalali(el.dataset.timestamp);
 });
@@ -187,6 +206,7 @@ window.CSRF_TOKEN = document.querySelector('meta[name="csrf-token"]').content;
 </script>
 <div id="shortcut-announcer" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></div>
 <script src="/static/shortcuts.js" defer></script>
+<script src="/static/jalali-datepicker.js"></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -32,7 +32,8 @@
   const formatJalali = (iso) => {
     if (!iso) return '-';
     try {
-      return new Intl.DateTimeFormat('fa-IR', {
+      return new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+        calendar: 'persian', numberingSystem: 'arabext',
         year: 'numeric', month: '2-digit', day: '2-digit',
         hour: '2-digit', minute: '2-digit', second: '2-digit',
         timeZone: 'Asia/Tehran',
@@ -79,7 +80,7 @@
   function updateDtPreview() {
     if (!dtInput.value) { dtPreview.textContent = ''; return; }
     try {
-      const iso = new Date(dtInput.value).toISOString();
+      const iso = window.JalaliDatePicker?.tehranLocalToISO(dtInput.value) || new Date(dtInput.value).toISOString();
       dtPreview.textContent = 'معادل شمسی: ' + formatJalali(iso);
     } catch { dtPreview.textContent = ''; }
   }
@@ -89,18 +90,21 @@
       stopClock();
       dtDisplayRow.classList.add('d-none');
       dtEditor.classList.remove('d-none');
-      const d = customDatetime ? new Date(customDatetime) : new Date();
+      const iso = customDatetime || new Date().toISOString();
+      const localValue = window.JalaliDatePicker?.toTehranLocalValue(iso);
+      const d = new Date(iso);
       const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
-      dtInput.value = local.toISOString().slice(0, 16);
+      dtInput.value = localValue || local.toISOString().slice(0, 16);
+      window.JalaliDatePicker?.refresh(dtInput);
       updateDtPreview();
-      dtInput.focus();
+      (window.JalaliDatePicker?.getDisplayInput(dtInput) || dtInput).focus();
     });
   }
   if (dtInput) dtInput.addEventListener('input', updateDtPreview);
   if (dtApplyBtn) {
     dtApplyBtn.addEventListener('click', () => {
       if (!dtInput.value) return;
-      customDatetime = new Date(dtInput.value).toISOString();
+      customDatetime = window.JalaliDatePicker?.tehranLocalToISO(dtInput.value) || new Date(dtInput.value).toISOString();
       datetimeEdited = true;
       dtDisplay.textContent = formatJalali(customDatetime);
       dtEditor.classList.add('d-none');
@@ -892,7 +896,7 @@
     if (submitting) return;
 
     if (dtEditor && !dtEditor.classList.contains('d-none') && dtInput.value) {
-      customDatetime = new Date(dtInput.value).toISOString();
+      customDatetime = window.JalaliDatePicker?.tehranLocalToISO(dtInput.value) || new Date(dtInput.value).toISOString();
       datetimeEdited = true;
     }
     if (!cart.length) return alert('سبد خالی است');

@@ -129,6 +129,7 @@
   setInterval(() => {
     if (!receivedTimeEdited && document.activeElement !== receivedInput) {
       receivedInput.value = currentTehranDateTime();
+      window.JalaliDatePicker?.refresh(receivedInput);
     }
   }, 30000);
   {% endif %}

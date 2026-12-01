@@ -271,7 +271,11 @@ def format_jalali_tehran(dt: datetime) -> str:
         dt = dt.replace(tzinfo=timezone.utc)
     tehran = dt.astimezone(ZoneInfo("Asia/Tehran"))
     jy, jm, jd = gregorian_to_jalali(tehran.year, tehran.month, tehran.day)
-    return f"{jy:04d}/{jm:02d}/{jd:02d} - {tehran.strftime('%H:%M')}"
+    formatted = f"{jy:04d}/{jm:02d}/{jd:02d} - {tehran.strftime('%H:%M')}"
+    return formatted.translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
+templates.env.globals["format_tehran"] = format_jalali_tehran
 
 
 def utcnow() -> datetime:

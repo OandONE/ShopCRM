@@ -14,7 +14,7 @@
       {% for sale in sales %}
         <tr>
           <td><strong>#{{ sale.id }}</strong></td>
-          <td>{{ sale.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+          <td>{{ format_tehran(sale.created_at) }}</td>
           <td>{{ sale.items_summary or '-' }}</td>
           <td>{{ sale.returned_quantity }}</td>
           <td>{{ '{:,}'.format(sale.total) }} تومان</td>
